@@ -1,12 +1,14 @@
 // =============================================================================
-// lk — LogKlerk v0.0.3 (experimental) — single-file Rust version
+// lk / logklerk — LogKlerk v0.0.4 (experimental) — single-file Rust version
 //
 // Port of the original POSIX shell modules (lk.sh + modules/*.sh) into one
-// binary with no external dependencies (std only). The Markdown log format is
-// identical to the shell version, so existing vaults keep working.
+// binary with no external dependencies (std only). Ships both `lk` and
+// `logklerk` binaries as identical entrypoints so `logklerk` acts as a
+// drop-in fallback if another program already claims `lk`.
 //
+// Install: cargo install logklerk
 // Build:   cargo build --release
-// Target:  Linux / macOS / BSD (needs localtime_r from libc)
+// Target:  Linux / macOS / BSD (uses libc localtime_r & termios)
 // =============================================================================
 
 #![allow(dead_code)]
@@ -23,7 +25,7 @@ mod default_tags;
 use default_tags::{BUILTIN_EXCLUSIVE, BUILTIN_TAGS};
 
 const LK_STATUS: &str = "experimental";
-const LK_VERSION: &str = "v0.0.3";
+const LK_VERSION: &str = "v0.0.4";
 
 // ----------------------------------------------------------------------------
 // Color palette (ANSI true-color)
@@ -1406,6 +1408,495 @@ fn run_alias(kind: &TagKind, args: &[String]) -> i32 {
 }
 
 // ============================================================================
+// Interactive Line Editor (Zero-Dependency termios for Linux/macOS/BSD)
+//
+// Provides Bash/Readline-style cursor movement and command history inside LKI:
+//   - Up / Down arrows           : cycle through session command history
+//   - Left / Right arrows        : move cursor by one Unicode character
+//   - Ctrl+Left / Ctrl+Right     : jump backward / forward by one word
+//   - Alt+B / Alt+F              : jump backward / forward by one word
+//   - Home / Ctrl+A              : move cursor to start of input
+//   - End / Ctrl+E               : move cursor to end of input
+//   - Ctrl+U                     : delete from cursor to start (or clear line)
+//   - Ctrl+K                     : delete from cursor to end of line
+//   - Ctrl+W                     : delete previous word
+//   - Backspace / Delete         : delete character before / at cursor
+//   - Ctrl+L                     : clear screen and redraw header
+//   - Ctrl+C                     : cancel current input buffer
+//   - Ctrl+D                     : exit LKI when buffer is empty
+// ============================================================================
+mod line_editor {
+    use std::io::{self, BufRead, Read, Write};
+    use std::os::raw::{c_int, c_uchar, c_uint, c_ulong};
+
+    const STDIN_FILENO: c_int = 0;
+    const TCSANOW: c_int = 0;
+
+    // Platform-specific termios definitions (Linux vs macOS/BSD)
+    #[cfg(target_os = "linux")]
+    mod sys {
+        use super::*;
+        pub const NCCS: usize = 32;
+        pub const ICANON: c_uint = 0x0000_0002;
+        pub const ECHO: c_uint = 0x0000_0008;
+        pub const ISIG: c_uint = 0x0000_0001;
+        pub const IEXTEN: c_uint = 0x0000_8000;
+        pub const IXON: c_uint = 0x0000_0400;
+        pub const ICRNL: c_uint = 0x0000_0100;
+        pub const VMIN: usize = 6;
+        pub const VTIME: usize = 5;
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct Termios {
+            pub c_iflag: c_uint,
+            pub c_oflag: c_uint,
+            pub c_cflag: c_uint,
+            pub c_lflag: c_uint,
+            pub c_line: c_uchar,
+            pub c_cc: [c_uchar; NCCS],
+            pub c_ispeed: c_uint,
+            pub c_ospeed: c_uint,
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    mod sys {
+        use super::*;
+        pub const NCCS: usize = 20;
+        pub const ICANON: c_ulong = 0x0000_0100;
+        pub const ECHO: c_ulong = 0x0000_0008;
+        pub const ISIG: c_ulong = 0x0000_0080;
+        pub const IEXTEN: c_ulong = 0x0000_0400;
+        pub const IXON: c_ulong = 0x0000_0200;
+        pub const ICRNL: c_ulong = 0x0000_0100;
+        pub const VMIN: usize = 16;
+        pub const VTIME: usize = 17;
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct Termios {
+            pub c_iflag: c_ulong,
+            pub c_oflag: c_ulong,
+            pub c_cflag: c_ulong,
+            pub c_lflag: c_ulong,
+            pub c_cc: [c_uchar; NCCS],
+            pub c_ispeed: c_ulong,
+            pub c_ospeed: c_ulong,
+        }
+    }
+
+    extern "C" {
+        fn isatty(fd: c_int) -> c_int;
+        fn tcgetattr(fd: c_int, termios_p: *mut sys::Termios) -> c_int;
+        fn tcsetattr(fd: c_int, optional_actions: c_int, termios_p: *const sys::Termios) -> c_int;
+    }
+
+    /// RAII guard that switches stdin into raw mode and restores original
+    /// terminal flags automatically when dropped.
+    struct RawGuard {
+        orig: sys::Termios,
+    }
+
+    impl RawGuard {
+        fn enter() -> Option<Self> {
+            unsafe {
+                if isatty(STDIN_FILENO) == 0 {
+                    return None;
+                }
+                let mut orig: sys::Termios = std::mem::zeroed();
+                if tcgetattr(STDIN_FILENO, &mut orig) != 0 {
+                    return None;
+                }
+                let mut raw = orig;
+                raw.c_iflag &= !(sys::IXON | sys::ICRNL);
+                raw.c_lflag &= !(sys::ICANON | sys::ECHO | sys::ISIG | sys::IEXTEN);
+                raw.c_cc[sys::VMIN] = 1;
+                raw.c_cc[sys::VTIME] = 0;
+                if tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0 {
+                    return None;
+                }
+                Some(Self { orig })
+            }
+        }
+    }
+
+    impl Drop for RawGuard {
+        fn drop(&mut self) {
+            unsafe {
+                tcsetattr(STDIN_FILENO, TCSANOW, &self.orig);
+            }
+        }
+    }
+
+    /// Outcome of a single line-reading cycle in interactive mode.
+    pub enum ReadResult {
+        Line(String),
+        Eof,
+        ClearScreen,
+    }
+
+    /// Persistent session state holding command history across LKI prompts.
+    pub struct LineEditor {
+        history: Vec<String>,
+    }
+
+    impl LineEditor {
+        pub fn new() -> Self {
+            Self {
+                history: Vec::new(),
+            }
+        }
+
+        /// Push a non-empty executed line into history (deduplicating consecutive repeats).
+        pub fn push_history(&mut self, line: &str) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            if self.history.last().map(|s| s.as_str()) != Some(trimmed) {
+                self.history.push(trimmed.to_string());
+            }
+        }
+
+        /// Render the two-line prompt and current input buffer, placing the terminal
+        /// cursor accurately at `cursor` (character index).
+        fn render(
+            out: &mut io::StdoutLock<'_>,
+            header_line: &str,
+            prompt_prefix: &str,
+            buf: &[char],
+            cursor: usize,
+            first_draw: bool,
+        ) {
+            if !first_draw {
+                // Move up one line to the status header, clear both lines
+                let _ = write!(out, "\r\x1b[K\x1b[A\r\x1b[K");
+            }
+            let text: String = buf.iter().collect();
+            let _ = write!(out, "{}\r\n{}{}", header_line, prompt_prefix, text);
+
+            // Reposition cursor if it is not at the end of the buffer
+            let tail_chars = buf.len().saturating_sub(cursor);
+            if tail_chars > 0 {
+                let _ = write!(out, "\x1b[{}D", tail_chars);
+            }
+            let _ = out.flush();
+        }
+
+        /// Read one line with full cursor navigation and history recall.
+        /// Falls back cleanly to standard `BufRead::read_line` when stdin is piped.
+        pub fn read_line(&mut self, header_line: &str, prompt_prefix: &str) -> ReadResult {
+            let Some(_guard) = RawGuard::enter() else {
+                // Non-TTY fallback (piped or redirected input)
+                let mut out = io::stdout().lock();
+                let _ = write!(out, "{}\n{}", header_line, prompt_prefix);
+                let _ = out.flush();
+                let mut raw = String::new();
+                let stdin = io::stdin();
+                return match stdin.lock().read_line(&mut raw) {
+                    Ok(0) | Err(_) => ReadResult::Eof,
+                    Ok(_) => ReadResult::Line(
+                        raw.trim_end_matches(|c| c == '\n' || c == '\r').to_string(),
+                    ),
+                };
+            };
+
+            let stdin = io::stdin();
+            let mut in_lock = stdin.lock();
+            let mut out = io::stdout().lock();
+
+            let mut buf: Vec<char> = Vec::new();
+            let mut cursor: usize = 0;
+            let mut hist_idx: usize = self.history.len();
+            let mut draft: Vec<char> = Vec::new();
+
+            Self::render(&mut out, header_line, prompt_prefix, &buf, cursor, true);
+
+            loop {
+                let Some(b) = read_byte(&mut in_lock) else {
+                    let _ = write!(out, "\r\n");
+                    let _ = out.flush();
+                    return ReadResult::Eof;
+                };
+
+                match b {
+                    // Enter (CR or LF)
+                    b'\r' | b'\n' => {
+                        let _ = write!(out, "\r\n");
+                        let _ = out.flush();
+                        return ReadResult::Line(buf.into_iter().collect());
+                    }
+                    // Ctrl+D: EOF when buffer is empty, otherwise delete char at cursor
+                    0x04 => {
+                        if buf.is_empty() {
+                            let _ = write!(out, "\r\n");
+                            let _ = out.flush();
+                            return ReadResult::Eof;
+                        } else if cursor < buf.len() {
+                            buf.remove(cursor);
+                        }
+                    }
+                    // Ctrl+C: clear current input line and reset cursor
+                    0x03 => {
+                        buf.clear();
+                        cursor = 0;
+                        hist_idx = self.history.len();
+                    }
+                    // Ctrl+L: clear terminal screen and ask LKI to redraw banner
+                    0x0c => {
+                        return ReadResult::ClearScreen;
+                    }
+                    // Ctrl+A: move cursor to beginning of line
+                    0x01 => {
+                        cursor = 0;
+                    }
+                    // Ctrl+E: move cursor to end of line
+                    0x05 => {
+                        cursor = buf.len();
+                    }
+                    // Ctrl+U: kill text from start of line up to cursor (Bash unix-line-discard)
+                    0x15 => {
+                        if cursor > 0 {
+                            buf.drain(0..cursor);
+                            cursor = 0;
+                        }
+                    }
+                    // Ctrl+K: kill text from cursor to end of line
+                    0x0b => {
+                        if cursor < buf.len() {
+                            buf.truncate(cursor);
+                        }
+                    }
+                    // Ctrl+W: delete previous word
+                    0x17 => {
+                        if cursor > 0 {
+                            let new_pos = prev_word_pos(&buf, cursor);
+                            buf.drain(new_pos..cursor);
+                            cursor = new_pos;
+                        }
+                    }
+                    // Ctrl+B: move cursor left one character
+                    0x02 => {
+                        cursor = cursor.saturating_sub(1);
+                    }
+                    // Ctrl+F: move cursor right one character
+                    0x06 => {
+                        if cursor < buf.len() {
+                            cursor += 1;
+                        }
+                    }
+                    // Backspace (0x7f DEL or 0x08 BS)
+                    0x7f | 0x08 => {
+                        if cursor > 0 {
+                            cursor -= 1;
+                            buf.remove(cursor);
+                        }
+                    }
+                    // Escape sequence (Arrows, Ctrl+Arrows, Alt+B/F, Home/End, Delete)
+                    0x1b => {
+                        handle_escape(
+                            &mut in_lock,
+                            &mut buf,
+                            &mut cursor,
+                            &self.history,
+                            &mut hist_idx,
+                            &mut draft,
+                        );
+                    }
+                    // Printable ASCII or multi-byte UTF-8 sequence
+                    byte if byte >= 0x20 => {
+                        if let Some(ch) = decode_utf8(byte, &mut in_lock) {
+                            buf.insert(cursor, ch);
+                            cursor += 1;
+                        }
+                    }
+                    _ => {}
+                }
+
+                Self::render(&mut out, header_line, prompt_prefix, &buf, cursor, false);
+            }
+        }
+    }
+
+    fn read_byte(r: &mut io::StdinLock<'_>) -> Option<u8> {
+        let mut b = [0u8; 1];
+        match r.read(&mut b) {
+            Ok(1) => Some(b[0]),
+            _ => None,
+        }
+    }
+
+    fn decode_utf8(first: u8, r: &mut io::StdinLock<'_>) -> Option<char> {
+        if first < 0x80 {
+            return Some(first as char);
+        }
+        let width = if first & 0b1110_0000 == 0b1100_0000 {
+            2
+        } else if first & 0b1111_0000 == 0b1110_0000 {
+            3
+        } else if first & 0b1111_1000 == 0b1111_0000 {
+            4
+        } else {
+            return None;
+        };
+        let mut bytes = [0u8; 4];
+        bytes[0] = first;
+        for i in 1..width {
+            bytes[i] = read_byte(r)?;
+        }
+        std::str::from_utf8(&bytes[..width]).ok()?.chars().next()
+    }
+
+    fn prev_word_pos(buf: &[char], mut pos: usize) -> usize {
+        while pos > 0 && buf[pos - 1].is_whitespace() {
+            pos -= 1;
+        }
+        while pos > 0 && !buf[pos - 1].is_whitespace() {
+            pos -= 1;
+        }
+        pos
+    }
+
+    fn next_word_pos(buf: &[char], mut pos: usize) -> usize {
+        let len = buf.len();
+        while pos < len && buf[pos].is_whitespace() {
+            pos += 1;
+        }
+        while pos < len && !buf[pos].is_whitespace() {
+            pos += 1;
+        }
+        pos
+    }
+
+    fn history_up(
+        buf: &mut Vec<char>,
+        cursor: &mut usize,
+        history: &[String],
+        hist_idx: &mut usize,
+        draft: &mut Vec<char>,
+    ) {
+        if history.is_empty() || *hist_idx == 0 {
+            return;
+        }
+        if *hist_idx == history.len() {
+            *draft = buf.clone();
+        }
+        *hist_idx -= 1;
+        *buf = history[*hist_idx].chars().collect();
+        *cursor = buf.len();
+    }
+
+    fn history_down(
+        buf: &mut Vec<char>,
+        cursor: &mut usize,
+        history: &[String],
+        hist_idx: &mut usize,
+        draft: &mut Vec<char>,
+    ) {
+        if *hist_idx >= history.len() {
+            return;
+        }
+        *hist_idx += 1;
+        if *hist_idx == history.len() {
+            *buf = std::mem::take(draft);
+        } else {
+            *buf = history[*hist_idx].chars().collect();
+        }
+        *cursor = buf.len();
+    }
+
+    /// Parse ANSI CSI (`ESC [ ...`) and SS3 (`ESC O ...`) sequences across xterm,
+    /// rxvt, Kitty, Alacritty, GNOME Terminal, and tmux.
+    fn handle_escape(
+        r: &mut io::StdinLock<'_>,
+        buf: &mut Vec<char>,
+        cursor: &mut usize,
+        history: &[String],
+        hist_idx: &mut usize,
+        draft: &mut Vec<char>,
+    ) {
+        let Some(b1) = read_byte(r) else {
+            return;
+        };
+        match b1 {
+            // Alt+B / Alt+F word navigation
+            b'b' | b'B' => *cursor = prev_word_pos(buf, *cursor),
+            b'f' | b'F' => *cursor = next_word_pos(buf, *cursor),
+            // Alt+Backspace: delete previous word
+            0x7f | 0x08 => {
+                if *cursor > 0 {
+                    let np = prev_word_pos(buf, *cursor);
+                    buf.drain(np..*cursor);
+                    *cursor = np;
+                }
+            }
+            // SS3 sequences (e.g., ESC O H / ESC O F for Home / End)
+            b'O' => {
+                if let Some(b2) = read_byte(r) {
+                    match b2 {
+                        b'A' => history_up(buf, cursor, history, hist_idx, draft),
+                        b'B' => history_down(buf, cursor, history, hist_idx, draft),
+                        b'C' => {
+                            if *cursor < buf.len() {
+                                *cursor += 1;
+                            }
+                        }
+                        b'D' => *cursor = cursor.saturating_sub(1),
+                        b'H' => *cursor = 0,
+                        b'F' => *cursor = buf.len(),
+                        _ => {}
+                    }
+                }
+            }
+            // CSI sequences: ESC [ <params> <final_byte>
+            b'[' => {
+                let mut seq = Vec::with_capacity(8);
+                while let Some(b) = read_byte(r) {
+                    seq.push(b);
+                    if (0x40..=0x7e).contains(&b) {
+                        break;
+                    }
+                    if seq.len() >= 16 {
+                        break;
+                    }
+                }
+                match seq.as_slice() {
+                    // Standard Up / Down / Right / Left
+                    b"A" => history_up(buf, cursor, history, hist_idx, draft),
+                    b"B" => history_down(buf, cursor, history, hist_idx, draft),
+                    b"C" => {
+                        if *cursor < buf.len() {
+                            *cursor += 1;
+                        }
+                    }
+                    b"D" => *cursor = cursor.saturating_sub(1),
+                    // Home / End
+                    b"H" | b"1~" | b"7~" => *cursor = 0,
+                    b"F" | b"4~" | b"8~" => *cursor = buf.len(),
+                    // Delete key (ESC [ 3 ~)
+                    b"3~" => {
+                        if *cursor < buf.len() {
+                            buf.remove(*cursor);
+                        }
+                    }
+                    // Ctrl+Right (`ESC [ 1 ; 5 C` or rxvt `ESC [ 5 C` / `ESC O c`)
+                    b"1;5C" | b"5C" | b"1;3C" | b"3C" => {
+                        *cursor = next_word_pos(buf, *cursor);
+                    }
+                    // Ctrl+Left (`ESC [ 1 ; 5 D` or rxvt `ESC [ 5 D` / `ESC O d`)
+                    b"1;5D" | b"5D" | b"1;3D" | b"3D" => {
+                        *cursor = prev_word_pos(buf, *cursor);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// ============================================================================
 // Banner & interactive header
 // ============================================================================
 const DEFAULT_BANNER: &str = r##"\   _    _  __      _                   _  __ _           _    _               /
@@ -1495,10 +1986,14 @@ fn split_quoted(s: &str) -> Vec<String> {
     out
 }
 
-fn command_exists(cmd: &str) -> bool {
+/// Check whether a command exists as a POSIX/shell built-in, an executable in
+/// PATH, or a user-defined alias/function inside the user's shell rc file
+/// (e.g. ~/.bashrc, ~/.zshrc, ~/.dashrc, ~/.config/fish/config.fish).
+fn shell_command_exists(shell: &str, cmd: &str) -> bool {
     const BUILTINS: &[&str] = &[
-        "cd", "echo", "pwd", "export", "alias", "type", "test", "printf", "set", "unset", "source", ".",
-        "read", "wait", "umask", "ulimit", "exec", "eval", "true", "false", "history", "jobs", "command",
+        "cd", "echo", "pwd", "export", "alias", "type", "test", "printf", "set", "unset",
+        "source", ".", "read", "wait", "umask", "ulimit", "exec", "eval", "true", "false",
+        "history", "jobs", "command",
     ];
     if BUILTINS.contains(&cmd) {
         return true;
@@ -1516,7 +2011,50 @@ fn command_exists(cmd: &str) -> bool {
             }
         }
     }
-    false
+    // Reject shell metacharacters before probing via interactive shell
+    if cmd.is_empty()
+        || !cmd
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+'))
+    {
+        return false;
+    }
+
+    let shell_base = Path::new(shell)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    // Probe interactive shell so aliases and functions from .bashrc / .zshrc /
+    // .dashrc / config.fish are recognized automatically.
+    let status = if shell_base == "fish" {
+        Command::new(shell)
+            .args(["-i", "-c", &format!("type -q {}", cmd)])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    } else if shell_base == "dash" {
+        let dashrc = cfg().home.join(".dashrc");
+        let probe = if dashrc.is_file() {
+            format!(". \"{}\" >/dev/null 2>&1; command -v {} >/dev/null 2>&1", dashrc.display(), cmd)
+        } else {
+            format!("command -v {} >/dev/null 2>&1", cmd)
+        };
+        Command::new(shell)
+            .args(["-c", &probe])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    } else {
+        // bash, zsh, mksh, ksh: `-i -c` loads the user's interactive rc file
+        Command::new(shell)
+            .args(["-i", "-c", &format!("type {} >/dev/null 2>&1", cmd)])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    };
+
+    status.map(|s| s.success()).unwrap_or(false)
 }
 
 fn user_shell() -> String {
@@ -1605,7 +2143,7 @@ fn lki(category: String) -> i32 {
 
     let n0 = now();
     draw_header(&n0.hour());
-    let stdin = io::stdin();
+    let mut editor = line_editor::LineEditor::new();
 
     loop {
         let pn = now();
@@ -1616,24 +2154,26 @@ fn lki(category: String) -> i32 {
         if let Some(rest) = disp_file.strip_prefix(&format!("{}/", home)) {
             disp_file = format!("~/{}", rest);
         }
-        if !disp_prompt.is_empty() {
-            print!("{}Log As {} to {}\n>> {}", ORANGE, disp_prompt, disp_file, RESET);
+        let header_line = if !disp_prompt.is_empty() {
+            format!("{}Log As {} to {}{}", ORANGE, disp_prompt, disp_file, RESET)
         } else {
-            print!("{}Log to {}\n>> {}", ORANGE, disp_file, RESET);
-        }
-        flush();
+            format!("{}Log to {}{}", ORANGE, disp_file, RESET)
+        };
+        let prompt_prefix = format!("{}>> {}", ORANGE, RESET);
 
-        let mut raw = String::new();
-        match stdin.lock().read_line(&mut raw) {
-            Ok(0) | Err(_) => {
+        let line = match editor.read_line(&header_line, &prompt_prefix) {
+            line_editor::ReadResult::Eof => {
                 // Ctrl-D / closed input: log it as an exit
-                println!();
                 let _ = log_event(&now(), LK_CTL_TAG, "exit (EOF)");
                 break;
             }
-            Ok(_) => {}
-        }
-        let line = raw.trim_end_matches(|c| c == '\n' || c == '\r').to_string();
+            line_editor::ReadResult::ClearScreen => {
+                draw_header(&now().hour());
+                continue;
+            }
+            line_editor::ReadResult::Line(l) => l,
+        };
+
         let n = now();
         let file = today_path(&n);
         let curr_ts = n.time();
@@ -1642,6 +2182,7 @@ fn lki(category: String) -> i32 {
         if line.trim().is_empty() {
             continue;
         }
+        editor.push_history(&line);
         println!("{}❯ {}{}", MAGENTA, line, RESET);
 
         let (cmd, args) = match line.find(' ') {
@@ -1707,7 +2248,7 @@ fn lki(category: String) -> i32 {
             active_tag = shell_tag.clone();
             log_text = line.clone();
             tail_n = cfg().cmd_tail;
-        } else if command_exists(&cmd) {
+        } else if shell_command_exists(&shell, &cmd) {
             run_shell_line(&shell, &line);
             active_tag = shell_tag.clone();
             log_text = line.clone();
@@ -1779,23 +2320,46 @@ fn run_shell_line(shell: &str, line: &str) {
         return;
     }
 
-    // Any other line (also `cd x && ls`, `pushd`, ...): run it in the user's
-    // shell and have it report its final directory so we can follow it.
+    // Run commands in an interactive shell (`-i -c`) so aliases and functions
+    // defined in ~/.bashrc, ~/.zshrc, ~/.config/fish/config.fish, or ~/.dashrc
+    // expand and execute natively, then report final PWD back to LogKlerk.
     let pwd_file = std::env::temp_dir().join(format!("lk-pwd-{}", std::process::id()));
     let shell_base = Path::new(shell)
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tail = if shell_base == "fish" {
-        "\nset __lk_rc $status; pwd > $LK_PWD_OUT; exit $__lk_rc"
+
+    let mut command = Command::new(shell);
+    if shell_base == "fish" {
+        let script = format!(
+            "{}\nset __lk_rc $status; pwd > $LK_PWD_OUT; exit $__lk_rc",
+            line
+        );
+        command.args(["-i", "-c", &script]);
+    } else if shell_base == "dash" {
+        // dash does not load ~/.dashrc automatically unless sourced or via $ENV
+        let dashrc = cfg().home.join(".dashrc");
+        let prefix = if dashrc.is_file() {
+            format!(". \"{}\" >/dev/null 2>&1\n", dashrc.display())
+        } else {
+            String::new()
+        };
+        let script = format!(
+            "{}{}\n__lk_rc=$?; pwd > \"$LK_PWD_OUT\"; exit $__lk_rc",
+            prefix, line
+        );
+        command.args(["-c", &script]);
     } else {
-        "\n__lk_rc=$?; pwd > \"$LK_PWD_OUT\"; exit $__lk_rc"
-    };
-    let _ = Command::new(shell)
-        .arg("-c")
-        .arg(format!("{}{}", line, tail))
-        .env("LK_PWD_OUT", &pwd_file)
-        .status();
+        // bash, zsh, ksh, mksh: interactive flag `-i` sources the user's rc file
+        // and enables alias expansion in non-TTY command strings.
+        let script = format!(
+            "{}\n__lk_rc=$?; pwd > \"$LK_PWD_OUT\"; exit $__lk_rc",
+            line
+        );
+        command.args(["-i", "-c", &script]);
+    }
+
+    let _ = command.env("LK_PWD_OUT", &pwd_file).status();
     if let Ok(p) = fs::read_to_string(&pwd_file) {
         let p = p.trim();
         if !p.is_empty() {
@@ -5991,19 +6555,24 @@ fn list_tags() -> i32 {
     0
 }
 
-// `eval "$(lk --init)"` in ~/.bashrc / ~/.zshrc (or `lk --init fish | source`)
-// installs a wrapper so that a `cd` done inside lk mode also moves the
-// calling shell once lk exits.
+/// Determine whether `prog` is one of the primary LogKlerk binary names (`lk` or `logklerk`).
+fn is_primary_bin(prog: &str) -> bool {
+    prog == "lk" || prog == "logklerk"
+}
+
+// `eval "$(lk --init)"` or `eval "$(logklerk --init)"` in ~/.bashrc / ~/.zshrc
+// (or `logklerk --init fish | source`) installs wrappers for both `lk` and
+// `logklerk` so `cd` inside LKI persists after exit.
 fn print_shell_init(rest: &[String]) -> i32 {
     let which = rest.get(0).map(|s| s.as_str()).unwrap_or("");
     let shell_env = std::env::var("SHELL").unwrap_or_default();
     let is_fish = which == "fish" || (which.is_empty() && shell_env.ends_with("fish"));
     if is_fish {
         println!(
-            r#"function lk
+            r#"function logklerk
     set -l __f (mktemp)
     set -lx LK_CWD_FILE $__f
-    command lk $argv
+    command logklerk $argv
     set -l __rc $status
     if test -s $__f
         set -l __d (cat $__f)
@@ -6014,16 +6583,19 @@ fn print_shell_init(rest: &[String]) -> i32 {
     rm -f $__f
     return $__rc
 end
+function lk
+    logklerk $argv
+end
 function lki
-    lk lki $argv
+    logklerk lki $argv
 end"#
         );
     } else {
         println!(
-            r#"lk() {{
+            r#"logklerk() {{
   local __f __rc __d
-  __f="$(mktemp "${{TMPDIR:-/tmp}}/lk-cwd.XXXXXX")" || {{ command lk "$@"; return $?; }}
-  LK_CWD_FILE="$__f" command lk "$@"
+  __f="$(mktemp "${{TMPDIR:-/tmp}}/lk-cwd.XXXXXX")" || {{ command logklerk "$@"; return $?; }}
+  LK_CWD_FILE="$__f" command logklerk "$@"
   __rc=$?
   if [ -s "$__f" ]; then
     __d="$(cat "$__f")"
@@ -6032,7 +6604,8 @@ end"#
   rm -f "$__f"
   return $__rc
 }}
-lki() {{ lk lki "$@"; }}"#
+lk() {{ logklerk "$@"; }}
+lki() {{ logklerk lki "$@"; }}"#
         );
     }
     0
@@ -6058,7 +6631,7 @@ fn install_links(dir: &str) -> i32 {
     }
     let mut made = 0;
     for n in names {
-        if n == "lk" {
+        if is_primary_bin(&n) {
             continue;
         }
         let link = d.join(&n);
@@ -6086,7 +6659,13 @@ fn main() {
     let args: Vec<String> = argv[1..].to_vec();
 
     // Busybox mode: binary invoked through a symlink (todo, lkc, ...)
-    if prog != "lk" && !prog.starts_with("lk-") && !prog.starts_with("lk_") {
+    // Both `lk` and `logklerk` act as equivalent primary entrypoints.
+    if !is_primary_bin(&prog)
+        && !prog.starts_with("lk-")
+        && !prog.starts_with("lk_")
+        && !prog.starts_with("logklerk-")
+        && !prog.starts_with("logklerk_")
+    {
         if let Some(code) = dispatch_logged(&prog, &args) {
             std::process::exit(code);
         }

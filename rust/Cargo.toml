@@ -1,6 +1,6 @@
 [package]
 name = "logklerk"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2021"
 description = "Lightning-fast terminal journaling and timestamp logger into a plain Markdown vault."
 authors = ["regawaras (github.com/regawaras)"]
@@ -9,16 +9,21 @@ repository = "https://github.com/regawaras/lk"
 homepage = "https://github.com/regawaras/lk"
 keywords = ["cli", "journaling", "logging", "note-taking", "markdown"]
 categories = ["command-line-utilities"]
+default-run = "logklerk"
 
+# Primary short command
 [[bin]]
 name = "lk"
 path = "src/main.rs"
 
+# Equivalent fallback command when `lk` collides with another installed tool
+[[bin]]
+name = "logklerk"
+path = "src/main.rs"
+
 [dependencies]
 
-
 [profile.release]
-opt-level = "z"     
-lto = true         
-strip = true       
-
+opt-level = "z"
+lto = true
+strip = true
