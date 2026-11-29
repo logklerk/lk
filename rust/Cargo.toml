@@ -1,6 +1,6 @@
 [package]
 name = "logklerk"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2021"
 description = "Lightning-fast terminal journaling and timestamp logger into a plain Markdown vault."
 authors = ["regawaras (github.com/regawaras)"]

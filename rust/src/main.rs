@@ -1,5 +1,5 @@
 // =============================================================================
-// lk — LogKlerk v0.0.2 (experimental) — single-file Rust version
+// lk — LogKlerk v0.0.3 (experimental) — single-file Rust version
 //
 // Port of the original POSIX shell modules (lk.sh + modules/*.sh) into one
 // binary with no external dependencies (std only). The Markdown log format is
@@ -23,7 +23,7 @@ mod default_tags;
 use default_tags::{BUILTIN_EXCLUSIVE, BUILTIN_TAGS};
 
 const LK_STATUS: &str = "experimental";
-const LK_VERSION: &str = "v0.0.2";
+const LK_VERSION: &str = "v0.0.3";
 
 // ----------------------------------------------------------------------------
 // Color palette (ANSI true-color)
@@ -195,6 +195,7 @@ struct Cfg {
     cmd_tail: usize,
     set_tail: usize,
     snap_dir: PathBuf,
+    hourly_col: String,
 }
 
 static CFG: OnceLock<Cfg> = OnceLock::new();
@@ -222,6 +223,76 @@ fn strip_quotes(s: &str) -> String {
     let t = t.strip_prefix('"').or_else(|| t.strip_prefix('\'')).unwrap_or(t);
     let t = t.strip_suffix('"').or_else(|| t.strip_suffix('\'')).unwrap_or(t);
     t.to_string()
+}
+
+// Default colour of the "(Hourly Summary)" placeholder (bright yellow).
+const DEFAULT_HOURLY_COL: &str = "\x1b[38;2;255;221;0m";
+
+// Parse a colour from lk.conf. Accepted forms:
+//   name        : yellow, amber, gold, orange, red, green, lime, cyan, blue,
+//                 purple, magenta, pink, white, grey, default
+//   #RRGGBB     : hex true-colour (also RRGGBB)
+//   R,G,B       : decimal true-colour, e.g. 255,221,0
+//   0-255       : xterm 256-colour index
+fn parse_color(v: &str) -> Option<String> {
+    let t = v.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return None;
+    }
+    let named = match t.as_str() {
+        "yellow" => Some((255, 221, 0)),
+        "amber" => Some((255, 204, 0)),
+        "gold" => Some((255, 215, 0)),
+        "orange" => Some((255, 102, 0)),
+        "red" => Some((255, 50, 50)),
+        "green" => Some((0, 200, 80)),
+        "lime" => Some((100, 255, 0)),
+        "cyan" => Some((0, 255, 255)),
+        "blue" => Some((0, 150, 255)),
+        "purple" => Some((170, 100, 255)),
+        "magenta" => Some((255, 100, 255)),
+        "pink" => Some((255, 150, 200)),
+        "white" => Some((235, 235, 235)),
+        "grey" | "gray" => Some((150, 150, 150)),
+        _ => None,
+    };
+    if let Some((r, g, b)) = named {
+        return Some(format!("\x1b[38;2;{};{};{}m", r, g, b));
+    }
+    if t == "default" {
+        return Some(DEFAULT_HOURLY_COL.to_string());
+    }
+    let hex = t.strip_prefix('#').unwrap_or(&t);
+    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+        return Some(format!("\x1b[38;2;{};{};{}m", r, g, b));
+    }
+    if t.contains(',') {
+        let p: Vec<&str> = t.split(',').map(|x| x.trim()).collect();
+        if p.len() == 3 {
+            let r = p[0].parse::<u8>().ok()?;
+            let g = p[1].parse::<u8>().ok()?;
+            let b = p[2].parse::<u8>().ok()?;
+            return Some(format!("\x1b[38;2;{};{};{}m", r, g, b));
+        }
+        return None;
+    }
+    if let Ok(n) = t.parse::<u8>() {
+        return Some(format!("\x1b[38;5;{}m", n));
+    }
+    None
+}
+
+// Colour for the text after an hour header: the "(Hourly Summary)" placeholder
+// uses the configurable colour, real summaries stay GREY.
+fn hour_rest_col(rest: &str) -> &'static str {
+    if rest.trim() == "(Hourly Summary)" {
+        &cfg().hourly_col
+    } else {
+        GREY
+    }
 }
 
 fn parse_conf(text: &str, vars: &mut HashMap<String, String>) {
@@ -263,7 +334,7 @@ fn load_cfg() -> Cfg {
         let _ = fs::write(
             &config_file,
             format!(
-                "LK_DIR=\"{}/lk\"\nLK_TAIL_LINES=\"10\"\nLK_DEFAULT_FORMAT=\".md\"\n",
+                "LK_DIR=\"{}/lk\"\nLK_TAIL_LINES=\"10\"\nLK_DEFAULT_FORMAT=\".md\"\nLK_COLOR_HOURLY_SUMMARY=\"yellow\"\n",
                 home.display()
             ),
         );
@@ -305,8 +376,14 @@ fn load_cfg() -> Cfg {
         .cloned()
         .unwrap_or_else(|| format!("{}/snapshots/lk", home.display()));
 
+    let hourly_col = vars
+        .get("LK_COLOR_HOURLY_SUMMARY")
+        .and_then(|v| parse_color(v))
+        .unwrap_or_else(|| DEFAULT_HOURLY_COL.to_string());
+
     let modules_dir = config_dir.join("modules");
     Cfg {
+        hourly_col,
         taxonomy_file: modules_dir.join("context.sh"),
         modules_dir,
         tail: num("LK_TAIL_LINES", 10),
@@ -860,7 +937,7 @@ fn colorize_line(line: &str, monthly_rule: bool) -> String {
             let tag = &rest[..n];
             return format!("{}{}{}{}{}{}{}{}{}", CYAN, prefix, RESET, tag_col(tag), tag, RESET, GREY, &rest[n..], RESET);
         }
-        return format!("{}{}{}{}{}{}", CYAN, prefix, RESET, GREY, rest, RESET);
+        return format!("{}{}{}{}{}{}", CYAN, prefix, RESET, hour_rest_col(rest), rest, RESET);
     }
     // 4. Log line
     if is_log_line8(line) {
@@ -1367,7 +1444,7 @@ fn draw_header(hour: &str) {
         GREY, RESET
     );
     println!(
-        "{} | Commands: lkc lkcd lkch lkcm lkcy lks lksum lkstat ... (type lkh) | exit: -q |{}",
+        "{} | Commands: lkc lkcd lkcm lks lksum lkstat... (type lkh for more) | exit: -q |{}",
         GREY, RESET
     );
     println!(
@@ -1449,6 +1526,72 @@ fn user_shell() -> String {
     }
 }
 
+// Tag used for lk's own commands / control input (lkc, lksum, -q, clear, ...)
+const LK_CTL_TAG: &str = "[[lk]] >>";
+
+// Append one timestamped entry to today's log (used for every kind of input).
+fn log_event(n: &Now, tag: &str, text: &str) -> io::Result<()> {
+    let file = today_path(n);
+    let line = log_line_fmt(&n.time(), tag, text);
+    append_entry(&file, &n.date(), n, &n.time(), &line, "(Daily Summary)")
+}
+
+fn quote_arg(a: &str) -> String {
+    if a.is_empty() || a.chars().any(|c| c.is_whitespace() || c == '"' || c == '\'') {
+        format!("\"{}\"", a.replace('"', "\\\""))
+    } else {
+        a.to_string()
+    }
+}
+
+fn command_line(name: &str, args: &[String]) -> String {
+    let mut v = vec![name.to_string()];
+    v.extend(args.iter().map(|a| quote_arg(a)));
+    v.join(" ")
+}
+
+// Run an lk module and record the invocation in the log, timestamped at the
+// moment the command was started. Logged AFTER the run so commands that read
+// the log (lkc, lkvoid, ...) behave exactly as before.
+fn dispatch_logged(name: &str, args: &[String]) -> Option<i32> {
+    let start = now();
+    let r = dispatch(name, args);
+    if r.is_some() && name != "lki" {
+        let _ = log_event(&start, LK_CTL_TAG, &command_line(name, args));
+    }
+    r
+}
+
+// Run an lk flag (-h, -c, tags, ...) and log it like a module command.
+fn logged_flag<F: FnOnce() -> i32>(text: &str, f: F) -> i32 {
+    let start = now();
+    let code = f();
+    let _ = log_event(&start, LK_CTL_TAG, text);
+    code
+}
+
+// A child process cannot change its parent's directory. When the shell wrapper
+// from `lk --init` is installed it sets LK_CWD_FILE; we leave the final
+// directory there and the wrapper does the real `cd`.
+fn export_cwd(start_dir: &Option<PathBuf>) {
+    let cur = match std::env::current_dir() {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    if let Ok(f) = std::env::var("LK_CWD_FILE") {
+        if !f.is_empty() {
+            let _ = fs::write(&f, cur.display().to_string());
+            return;
+        }
+    }
+    if start_dir.as_ref().map(|d| d != &cur).unwrap_or(false) {
+        println!(
+            "{}Hint:{} lk cannot change your shell's directory by itself. Add {}eval \"$(lk --init)\"{} to your shell rc to enable it.",
+            GREY, RESET, CYAN, RESET
+        );
+    }
+}
+
 fn lki(category: String) -> i32 {
     let mut category = category;
     let shell = user_shell();
@@ -1458,6 +1601,7 @@ fn lki(category: String) -> i32 {
         .unwrap_or_else(|| "sh".to_string());
     let shell_tag = format!("[[{}]] >>", shell_name);
     let taxo = taxonomy();
+    let start_dir = std::env::current_dir().ok();
 
     let n0 = now();
     draw_header(&n0.hour());
@@ -1481,7 +1625,12 @@ fn lki(category: String) -> i32 {
 
         let mut raw = String::new();
         match stdin.lock().read_line(&mut raw) {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => {
+                // Ctrl-D / closed input: log it as an exit
+                println!();
+                let _ = log_event(&now(), LK_CTL_TAG, "exit (EOF)");
+                break;
+            }
             Ok(_) => {}
         }
         let line = raw.trim_end_matches(|c| c == '\n' || c == '\r').to_string();
@@ -1490,7 +1639,7 @@ fn lki(category: String) -> i32 {
         let curr_ts = n.time();
         print!("\x1b[F\x1b[K\x1b[F\x1b[K");
 
-        if line.is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
         println!("{}❯ {}{}", MAGENTA, line, RESET);
@@ -1500,10 +1649,13 @@ fn lki(category: String) -> i32 {
             None => (line.clone(), String::new()),
         };
 
+        // Exit commands are input too: log them, then leave.
         if cmd == "-exit" || cmd == "-q" || cmd == "exit" || cmd == "quit" {
+            let _ = log_event(&n, LK_CTL_TAG, &line);
             break;
         }
         if cmd == "clear" {
+            let _ = log_event(&n, LK_CTL_TAG, &line);
             draw_header(&n.hour());
             continue;
         }
@@ -1528,6 +1680,8 @@ fn lki(category: String) -> i32 {
 
         if let Some(ov) = override_tag {
             if args.is_empty() {
+                // Switching the active category is input as well
+                let _ = log_event(&n, LK_CTL_TAG, &line);
                 category = ov;
                 continue;
             }
@@ -1535,6 +1689,7 @@ fn lki(category: String) -> i32 {
             log_text = args.clone();
         } else if internal_module {
             // lkc, lkcy, lkcm, lkcd, ... are run directly by this binary
+            // and logged with the timestamp of the moment they were typed.
             let margs = split_quoted(&args);
             println!();
             dispatch(&cmd, &margs);
@@ -1543,6 +1698,8 @@ fn lki(category: String) -> i32 {
             }
             println!();
             flush();
+            // Log the raw line exactly as typed
+            let _ = log_event(&n, LK_CTL_TAG, &line);
             continue;
         } else if fullscreen {
             run_shell_line(&shell, &line);
@@ -1569,26 +1726,89 @@ fn lki(category: String) -> i32 {
         print_colored(&tail_of(&file, tail_n), false);
         println!("{}------------------------------------------------------------{}", DIM, RESET);
     }
+    export_cwd(&start_dir);
     0
+}
+
+// Resolve the target of a `cd` typed inside lk mode.
+fn cd_target(arg: &str) -> Result<PathBuf, String> {
+    let home = cfg().home.clone();
+    let t = arg.trim();
+    if t.is_empty() || t == "~" {
+        return Ok(home);
+    }
+    if t == "-" {
+        return match std::env::var("OLDPWD") {
+            Ok(o) if !o.is_empty() => Ok(PathBuf::from(o)),
+            _ => Err("OLDPWD not set".to_string()),
+        };
+    }
+    if let Some(rest) = t.strip_prefix("~/") {
+        return Ok(home.join(rest));
+    }
+    Ok(PathBuf::from(t))
 }
 
 fn run_shell_line(shell: &str, line: &str) {
     let first = line.split_whitespace().next().unwrap_or("");
     if first == "cd" {
-        let target = line[2..].trim();
-        let dest = if target.is_empty() || target == "~" {
-            cfg().home.clone()
-        } else if let Some(rest) = target.strip_prefix("~/") {
-            cfg().home.join(rest)
-        } else {
-            PathBuf::from(target)
+        let parts = split_quoted(line[2..].trim());
+        let target = parts.get(0).map(|s| s.as_str()).unwrap_or("");
+        let dest = match cd_target(target) {
+            Ok(d) => d,
+            Err(e) => {
+                println!("cd: {}", e);
+                return;
+            }
         };
-        if let Err(e) = std::env::set_current_dir(&dest) {
-            println!("cd: {}: {}", dest.display(), e);
+        let before = std::env::current_dir().ok();
+        match std::env::set_current_dir(&dest) {
+            Ok(_) => {
+                if let Some(b) = before {
+                    std::env::set_var("OLDPWD", b);
+                }
+                if let Ok(c) = std::env::current_dir() {
+                    std::env::set_var("PWD", &c);
+                    if target == "-" {
+                        println!("{}", c.display());
+                    }
+                }
+            }
+            Err(e) => println!("cd: {}: {}", dest.display(), e),
         }
         return;
     }
-    let _ = Command::new(shell).arg("-c").arg(line).status();
+
+    // Any other line (also `cd x && ls`, `pushd`, ...): run it in the user's
+    // shell and have it report its final directory so we can follow it.
+    let pwd_file = std::env::temp_dir().join(format!("lk-pwd-{}", std::process::id()));
+    let shell_base = Path::new(shell)
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tail = if shell_base == "fish" {
+        "\nset __lk_rc $status; pwd > $LK_PWD_OUT; exit $__lk_rc"
+    } else {
+        "\n__lk_rc=$?; pwd > \"$LK_PWD_OUT\"; exit $__lk_rc"
+    };
+    let _ = Command::new(shell)
+        .arg("-c")
+        .arg(format!("{}{}", line, tail))
+        .env("LK_PWD_OUT", &pwd_file)
+        .status();
+    if let Ok(p) = fs::read_to_string(&pwd_file) {
+        let p = p.trim();
+        if !p.is_empty() {
+            let cur = std::env::current_dir().ok();
+            if cur.as_deref() != Some(Path::new(p)) && std::env::set_current_dir(p).is_ok() {
+                if let Some(c) = cur {
+                    std::env::set_var("OLDPWD", c);
+                }
+                std::env::set_var("PWD", p);
+            }
+        }
+    }
+    let _ = fs::remove_file(&pwd_file);
 }
 
 // ============================================================================
@@ -2215,7 +2435,7 @@ fn show_hourly(lines: &[String], date: &str, plan: bool) {
             let hr_col = if plan && tag == "![PLAN]!" { MAGENTA } else { CYAN };
             println!("    {}{} {}{}{}{} {}{}{}", hr_col, hr, RESET, tag_col(tag), tag, RESET, GREY, msg, RESET);
         } else {
-            println!("    {}{} {}{}{}{}", CYAN, hr, RESET, GREY, rest, RESET);
+            println!("    {}{} {}{}{}{}", CYAN, hr, RESET, hour_rest_col(rest), rest, RESET);
         }
     }
     println!("{}---------------------------------------------------{}", col, RESET);
@@ -2938,6 +3158,7 @@ fn lkh() -> i32 {
     help_row("lk -v \"[text]\"", "Log text with an automatic LogKlerk version tag.");
     help_row("lk @<alias> [text]", "Log with a taxonomy alias (empty text = enter LKI with that tag).");
     help_row("lk -e  /  lk -pwd  /  lk -c", "Edit today's log / print vault path / show configuration.");
+    help_row("lk --init [fish]", "Print shell wrapper so `cd` inside LKI persists after exit (eval it in your rc).");
     println!();
 
     println!("{}[2. Context & Taxonomy Engine]{}", LIME, RESET);
@@ -5754,6 +5975,7 @@ fn print_conf() -> i32 {
     println!("  {}LK_COMMAND_TAIL    {}: {}{}{}", GREY, RESET, AMBER, c.cmd_tail, RESET);
     println!("  {}LKSET_TAIL_LINES   {}: {}{}{}", GREY, RESET, AMBER, c.set_tail, RESET);
     println!("  {}LK_SNAP_DIR        {}: {}{}{}", GREY, RESET, CYAN, c.snap_dir.display(), RESET);
+    println!("  {}LK_COLOR_HOURLY    {}: {}(Hourly Summary){}", GREY, RESET, c.hourly_col, RESET);
     println!("  {}Aliases registered {}: {}{}{}", GREY, RESET, LIME, taxonomy().len(), RESET);
     0
 }
@@ -5765,6 +5987,53 @@ fn list_tags() -> i32 {
             TagKind::Exc(f, p) => println!("{}{:<16}{} {}{}{} {}[exclusive: /{}]{}", PURPLE, name, RESET, ORANGE, p, RESET, GREY, f, RESET),
             TagKind::Note(p) => println!("{}{:<16}{} {}[note: {}]{}", PURPLE, name, RESET, CYAN, p.display(), RESET),
         }
+    }
+    0
+}
+
+// `eval "$(lk --init)"` in ~/.bashrc / ~/.zshrc (or `lk --init fish | source`)
+// installs a wrapper so that a `cd` done inside lk mode also moves the
+// calling shell once lk exits.
+fn print_shell_init(rest: &[String]) -> i32 {
+    let which = rest.get(0).map(|s| s.as_str()).unwrap_or("");
+    let shell_env = std::env::var("SHELL").unwrap_or_default();
+    let is_fish = which == "fish" || (which.is_empty() && shell_env.ends_with("fish"));
+    if is_fish {
+        println!(
+            r#"function lk
+    set -l __f (mktemp)
+    set -lx LK_CWD_FILE $__f
+    command lk $argv
+    set -l __rc $status
+    if test -s $__f
+        set -l __d (cat $__f)
+        if test -d "$__d"; and test "$__d" != "$PWD"
+            cd $__d
+        end
+    end
+    rm -f $__f
+    return $__rc
+end
+function lki
+    lk lki $argv
+end"#
+        );
+    } else {
+        println!(
+            r#"lk() {{
+  local __f __rc __d
+  __f="$(mktemp "${{TMPDIR:-/tmp}}/lk-cwd.XXXXXX")" || {{ command lk "$@"; return $?; }}
+  LK_CWD_FILE="$__f" command lk "$@"
+  __rc=$?
+  if [ -s "$__f" ]; then
+    __d="$(cat "$__f")"
+    if [ -d "$__d" ] && [ "$__d" != "$PWD" ]; then cd "$__d"; fi
+  fi
+  rm -f "$__f"
+  return $__rc
+}}
+lki() {{ lk lki "$@"; }}"#
+        );
     }
     0
 }
@@ -5818,7 +6087,7 @@ fn main() {
 
     // Busybox mode: binary invoked through a symlink (todo, lkc, ...)
     if prog != "lk" && !prog.starts_with("lk-") && !prog.starts_with("lk_") {
-        if let Some(code) = dispatch(&prog, &args) {
+        if let Some(code) = dispatch_logged(&prog, &args) {
             std::process::exit(code);
         }
         if let Some(kind) = lookup_alias(&prog) {
@@ -5830,13 +6099,16 @@ fn main() {
     let rest: &[String] = if args.is_empty() { &[] } else { &args[1..] };
     let code = match first {
         "" => lki(String::new()),
-        "-h" | "--help" | "help" => lkh(),
+        "-h" | "--help" | "help" => logged_flag(&command_line("lk", &args), lkh),
+        "--init" | "-init" => print_shell_init(rest),
         "-i" | "interactive" => lki(String::new()),
-        "-c" | "conf" | "config" | "--conf" => print_conf(),
+        "-c" | "conf" | "config" | "--conf" => logged_flag(&command_line("lk", &args), print_conf),
         "-e" | "edit" => {
-            let f = today_path(&now());
+            let start = now();
+            let f = today_path(&start);
             if f.is_file() {
                 run_editor(&f);
+                let _ = log_event(&start, LK_CTL_TAG, &command_line("lk", &args));
                 0
             } else {
                 println!("{}[Warning]{} Today's log does not exist yet.", YELLOW, RESET);
@@ -5844,19 +6116,23 @@ fn main() {
             }
         }
         "-pwd" | "pwd" => {
+            let start = now();
             println!("{}", cfg().lk_dir.display());
+            let _ = log_event(&start, LK_CTL_TAG, &command_line("lk", &args));
             0
         }
         "-v" | "--version" | "version" => {
             if rest.is_empty() {
+                let start = now();
                 println!("LogKlerk {} {} (Rust)", LK_STATUS, LK_VERSION);
+                let _ = log_event(&start, LK_CTL_TAG, &command_line("lk", &args));
                 0
             } else {
                 lk_write(&format!("[[LogKlerk {}]] >>", LK_VERSION), &rest.join(" "))
             }
         }
         "-install" | "--install" => install_links(rest.get(0).map(|s| s.as_str()).unwrap_or("~/.local/bin")),
-        "tags" | "-tags" => list_tags(),
+        "tags" | "-tags" => logged_flag(&command_line("lk", &args), list_tags),
         a if a.starts_with('@') && a.len() > 1 => match lookup_alias(&a[1..]) {
             Some(kind) => run_alias(&kind, rest),
             None => {
@@ -5864,7 +6140,7 @@ fn main() {
                 1
             }
         },
-        other => match dispatch(other, rest) {
+        other => match dispatch_logged(other, rest) {
             Some(c) => c,
             None => lk_write("", &args.join(" ")),
         },
@@ -5872,5 +6148,4 @@ fn main() {
     flush();
     std::process::exit(code);
 }
-
 
