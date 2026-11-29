@@ -21,10 +21,10 @@ LogKlerk comes in three flavors:
 
 | | **Rust version** (main) | **Shell version** (alternative) | **Assembly version** (experimental) |
 |---|---|---|---|
-| Status | `experimental` · `v0.0.3` | Original implementation | `experimental` · `v0.0.3` · CSV format |
+| Status | `experimental` · `v0.0.3` | Original implementation | `experimental` · `v0.0.4` · CSV format |
 | Form | Single binary, `std` only, no crates | POSIX `sh` functions, sourced into your shell | Standalone x86-64 Linux binary, no libc, pure syscalls |
 | Best for | Speed, interactive mode, analytics, everyday use | Minimal systems, strict POSIX shells, zero compilation | Ultra-lightweight binary, zero dependencies, CSV logging |
-| Jump to | [Rust version](#-rust-version-main) | [Shell version](#-shell-version-alternative) | [Assembly version](#-assembly-version-v003) |
+| Jump to | [Rust version](#-rust-version-main) | [Shell version](#-shell-version-alternative) | [Assembly version](#-assembly-version-v004) |
 
 ---
 
@@ -396,26 +396,29 @@ lkv 2026-04-10      # a specific date
 
 ---
 
-# ⚙️ Assembly Version (v0.0.3)
+# ⚙️ Assembly Version (v0.0.4)
 
 A standalone **x86-64 Linux** implementation written in GNU Assembler (`as`, Intel syntax) with **no `libc`** and pure Linux system calls (`clock_gettime`, `open`, `read`, `write`, `mkdir`, `ioctl`, `fork`, `execve`, `wait4`, `pipe2`, `exit`, ...). Instead of Markdown files, it writes RFC 4180 CSV entries (`date,tags,context,activity`).
 
 ## Features
 
 - **Zero dependencies**: no `libc`, no runtime, fixed `.bss` buffers with explicit bounds checks, and no recursion or stack arrays.
-- **Modular source**: the core lives in `src/main.asm`; the `lkc` log reader is its own module, `src/modules/lkc.asm`, pulled in with `.include`.
+- **Modular source**: the core lives in `src/main.asm`; the log reader `lkc` and the log search `lks` are their own modules in `src/modules/`, pulled in with `.include`. The startup banner is embedded from `assets/banner.txt`.
+- **`lks` search** *(new in v0.0.4)*: search every log file, or just one period, for rows that contain all of your filters (`lksn git add`, `lkso 2026 vi /opt`, `lksn "vi" ".md"`).
+- **Startup banner** *(new)*: ASCII art plus three info lines when you open interactive mode on a terminal. Switch it with `LK_BANNER`.
 - **ISO 8601 local timestamps**: `YYYYMMDDThhmmss`, no milliseconds. The time zone comes from `$TZ` or `/etc/localtime` (the TZif file is parsed natively, DST included) and falls back to UTC if no zone file is readable.
 - **Quoted string fields**: `context` and `activity` are always written as quoted CSV strings (`"..."`), with internal `"` doubled and CR/LF replaced by spaces, so every entry stays on one line.
-- **Hybrid interactive mode**: the first word of a line is *optional* as a command. If it is a Linux command, a builtin, or an alias/function from `~/.bashrc` or `~/.profile`, the line runs **and** is logged; otherwise it is only logged as a plain note, with no "command not found" noise. This works in both basic mode and taxonomy (context) mode.
+- **Hybrid interactive mode**: the first word of a line is *optional* as a command. If it is a Linux command, a builtin, or an alias/function from `~/.bashrc` or `~/.profile`, the line runs **and** is logged; otherwise it is only logged as a plain note, with no "command not found" noise. This works in basic mode **and** in taxonomy (context) mode (`lk [[Googling]] > ls`, `vi`, `git`, ...).
+- **Own tag for shell commands** *(new)*: commands are logged as `bash,"git","git add x"` (tag `bash`, context = command name).
 - **Colored output** (on a TTY): orange date, yellow tags, purple context, light-grey activity. Respects `NO_COLOR`.
 - **Race-free & concurrency safe**: creates log files with `O_CREAT|O_EXCL` (mode `0600`), rejects symlinks with `O_NOFOLLOW`, and writes each complete row with a single `O_APPEND` write.
-- **Configurable taxonomy**: up to 32 `[taxonomy]` entries in `lk.conf`, editable from inside LogKlerk with `lkset`.
+- **Configurable taxonomy**: up to 256 `[taxonomy]` entries (was 32), from `lk.conf` and/or an optional `taxonomy.conf`, editable from inside LogKlerk with `lkset`.
 
 ## 🚀 Build & Installation
 
 **1. Assemble and link**
 
-From the directory that contains `src/`:
+From `lk/assembly` (the directory that contains `src/` and `assets/`):
 
 ```bash
 as --64 -g -I src src/main.asm -o lk.o
@@ -425,13 +428,17 @@ ld -z noexecstack -z relro -z now -o lk lk.o
 The source layout:
 
 ```text
-src/
-├── main.asm            # core: config, logging, shell, lkset, interactive loop
-└── modules/
-    └── lkc.asm         # lkc log reader (included by main.asm)
+lk/assembly/
+├── assets/
+│   └── banner.txt      # startup banner, embedded at build time
+└── src/
+    ├── main.asm        # core: config, logging, shell, lkset, banner, interactive loop
+    └── modules/
+        ├── lkc.asm     # lkc log reader (included by main.asm)
+        └── lks.asm     # lks log search (included by main.asm, after lkc.asm)
 ```
 
-> The `-I src` flag is required so `main.asm` can find `modules/lkc.asm`.
+> The `-I src` flag is required so `main.asm` can find `modules/lkc.asm` and `modules/lks.asm`. Build from `lk/assembly` so `assets/banner.txt` is found. `banner.txt` must exist, but it may be empty. Rebuild after editing it.
 
 **2. Put the binary on your `PATH`**
 
@@ -454,6 +461,8 @@ LK_NAME_FORMAT="YYYYMMDD"
 LK_DEFAULT_FORMAT=".csv"
 LK_TAIL_LINES="3"
 LKSET_TAIL_LINES="3"
+LK_BANNER="true"
+LK_SEARCH_LIMIT="100"
 [taxonomy]
 gg="Googling"
 gam="Google AI Mode"
@@ -470,6 +479,8 @@ com="Commentary"
 | `LK_DEFAULT_FORMAT` | Log file extension (must start with `.`) | `.csv` |
 | `LK_TAIL_LINES` | Lines shown after logging (0-16) | `3` |
 | `LKSET_TAIL_LINES` | Taxonomy lines shown after `lkset` (0-32) | `3` |
+| `LK_BANNER` | Show the startup banner in interactive mode (`"true"` / `"false"`; also `0`, `no`, `off` = off) | `true` |
+| `LK_SEARCH_LIMIT` | Maximum rows `lks` prints (0-100000, `0` = no limit) | `100` |
 | `LK_COLOR_DATE` | Color of the date column | `orange` |
 | `LK_COLOR_TAGS` | Color of the tags column | `yellow` |
 | `LK_COLOR_CONTEXT` | Color of the context column | `purple` |
@@ -481,6 +492,30 @@ com="Commentary"
 
 **Time zone:** taken from `$TZ` (for example `TZ=Asia/Jakarta`) or `/etc/localtime`. The old `TZ_OFFSET` setting no longer exists.
 
+### Taxonomy in a separate file (`taxonomy.conf`)
+
+You can keep your taxonomy in its own file, `~/.config/logklerk/taxonomy.conf`, with `[taxonomy]` on the first line:
+
+```ini
+[taxonomy]
+yt="YouTube"
+read="Reading"
+```
+
+Both files are read together, so keys from `lk.conf` and `taxonomy.conf` are all available. If the same key is in both, the one in `lk.conf` wins, because `lkset` only edits `lk.conf`. The file is optional.
+
+### Startup banner
+
+In interactive mode on a terminal, LogKlerk prints `assets/banner.txt` (embedded into the binary at build time) and three info lines:
+
+```text
+| LogKlerk (LK) Assembly CSV v0.0.4 | Github: https://github.com/regawaras/lk/ |
+| 'Just Open Terminal, Type, Enter, Forget Brutal' -LK LogKlerking Creator |
+| Hour Block: T153045 | Source: /home/you/.config/logklerk/lk.conf |
+```
+
+`Hour Block` is the current local time block (`Thhmmss`) and `Source` is the config file in use. Turn it off with `LK_BANNER="false"` in `[settings]`. It is never printed for one-shot (`lk <text>`) or piped use.
+
 ## 📖 Usage
 
 ```bash
@@ -488,6 +523,7 @@ lk -h | --help                    # Show usage help
 lk                                # Interactive mode (exit, quit, or Ctrl-D to quit; shows `lk> ` on a TTY)
 lk <key> <text...>                # Log with context from [taxonomy]
 lk lkc [all|filter] [asc|desc]    # Read logs (default: today, local time)
+lk lks <newest|oldest> [period] [filter...]   # Search logs (short: lk lksn / lk lkso)
 lk lkset taxonomy key="Value"     # Add or change a taxonomy entry in lk.conf
 lk <command...>                   # Run a Linux command and log it as "bash"
 ```
@@ -497,22 +533,24 @@ lk <command...>                   # Run a Linux command and log it as "bash"
 | You type | What happens | Logged as |
 | --- | --- | --- |
 | Plain text (`buy milk tomorrow`) | Logged only, nothing runs | `none,"","buy milk tomorrow"` |
-| A command or alias (`ls -la`, `hello`) | Runs in `bash` **and** is logged | `none,"bash","ls -la"` |
-| `cd ~/proj` | Built-in `cd`, changes the working directory | `none,"bash","cd ~/proj"` |
+| A command or alias (`ls -la`, `hello`) | Runs in `bash` **and** is logged | `bash,"ls","ls -la"` |
+| `cd ~/proj` | Built-in `cd`, changes the working directory | `bash,"cd","cd ~/proj"` |
 | `gg` (a taxonomy key alone) | Enters that context; the prompt becomes `lk [[Googling]] >` | `lk,"lktags","gg"` |
 | `gg what is linux` | Logs one line under that key, without switching mode | `gg,"Googling","what is linux"` |
-| Text while in a taxonomy mode | Logged under the active key; a real command runs too | `gg,"Googling","..."` |
+| Text or a command while in a taxonomy mode (`ls`, `vi`, `git status`, ...) | A real command runs **and** is logged under the active key; other text is only logged | `gg,"Googling","..."` |
 | `lk` while in a taxonomy mode | Leaves the mode | `lk,"lktags","lk"` |
-| `lkc ...`, `lkset taxonomy ...` | Runs the built-in reader / taxonomy editor | `lk,"commands","lkc ..."` |
+| `lkc ...`, `lks ...`, `lkset taxonomy ...` | Runs the built-in reader / search / taxonomy editor | `lk,"commands","lkc ..."` |
 | `exit` / `quit` / Ctrl-D | Leaves interactive mode | `lk,"commands","exit"` |
 
-Reserved words that cannot be used as taxonomy keys: `lk`, `lkc`, `lkset`, `cd`, `exit`, `quit`.
+Reserved words that cannot be used as taxonomy keys: `lk`, `lkc`, `lks`, `lksn`, `lkso`, `lkset`, `cd`, `exit`, `quit`.
 
 > **Heads up:** in a taxonomy mode a line is run whenever its first word is a command. A note such as `cat videos are funny` would execute `cat`. Start the line with a word that is not a command, or leave the mode with `lk`.
 
 > **Aliases** from `~/.bashrc` are loaded through `bash -i`, which is only used when stdin is a TTY. In piped (non-TTY) use, commands and `~/.profile` still work but `~/.bashrc` aliases do not. One-shot CLI mode (`lk ls -la`) passes the arguments straight to `sh` and does not expand aliases.
 
 ### Reading with `lkc`
+
+`lkc` lists the rows of one period, file by file, with the CSV header above each file.
 
 ```bash
 lkc                      # Today's rows (local time)
@@ -526,6 +564,63 @@ lkc 20261128 desc        # Newest file first (default: asc)
 ```
 
 `all` cannot be combined with a date filter. Filters are prefix matches against the timestamp, so old rows from earlier versions (which had a `.SSS` suffix) are still matched.
+
+### Searching with `lks`
+
+`lks` searches **all** log files (or only one period) for rows that contain every filter you give. A filter can match any column (date, tags, context or activity) and is case-insensitive.
+
+```text
+lks newest|oldest [period] [filter ...]
+lksn  = lks newest
+lkso  = lks oldest
+```
+
+**Period** (optional, always the first argument after `newest`/`oldest`):
+
+| You type | Searches |
+| --- | --- |
+| `15` or `1` (one or two digits, 0-23) | That hour of **today** (`lksn 1 git add` = today, 01:xx) |
+| `2026` (4 digits) | The whole year |
+| `202611` (6 digits) | That month |
+| `20261128` (8 digits) | That day |
+| `20260415T03` | That day and hour (`T` separates them; `T0312` / `T031205` narrow it to minutes/seconds) |
+| nothing | Every file |
+
+A number is only treated as a period when it is a plausible date (year 1970-2999, month 01-12, hour 0-23), so something like `lksn 8080` searches for the text `8080`.
+
+**Filters:**
+
+- Unquoted words form **one phrase**: `lksn git add` finds rows containing `git add`.
+- Every `"quoted"` or `'quoted'` string is a **separate filter**, and all filters must match: `lksn "vi" ".md"`.
+- You can mix them and use up to 16 filters: `lkso 2026 "vi" /opt`.
+
+**Examples:**
+
+```bash
+lksn git add                 # newest rows containing "git add", all files
+lkso 2026 vi /opt            # oldest-first search for "vi /opt" in 2026 (January to December)
+lkso 202611 things           # November 2026, oldest first
+lksn 20261128 keywords       # one day, newest
+lksn 2026 'riverwm'          # whole 2026, filter: riverwm
+lksn 15 git add              # today at 15:xx
+lkso 20260415T03 vi          # 2026-04-15, 03:xx, oldest first
+lksn "vi" ".md"              # rows that contain both "vi" and ".md"
+lks newest "git" "commit"    # long form of lksn
+```
+
+**Output:** matching rows are printed from older to newer, so the **newest row is right above your input line**. A summary line comes first:
+
+```text
+[!] lks newest: last 3 of 12 matches
+```
+
+`LK_SEARCH_LIMIT` (default `100`, `0` = no limit) caps the number of rows: `newest` keeps the **last** N matches, `oldest` keeps the **first** N.
+
+**Good to know:**
+
+- Rows written by LogKlerk's own commands (tag `lk`: `lkc`, `lks`, `exit`, mode switches) are skipped, so a search never finds itself.
+- From the shell (`lk lksn ...`) the shell removes your quotes. Write `lk lksn '"vi"' '".md"'`, or run the search inside the `lk` prompt.
+- Unquoted filters are read as one phrase, so `lksn vi .md` searches for `vi .md`, not for the two words separately.
 
 ### Data Layout & Format
 
@@ -541,18 +636,27 @@ Line format: `YYYYMMDDThhmmss,tags,"context","activity"`
 ```csv
 date,tags,context,activity
 20261128T162600,gg,"Googling","x86-64 linux syscall clock_gettime"
-20261128T162615,none,"bash","ls -la"
+20261128T162615,bash,"ls","ls -la"
+20261128T162620,bash,"git","git add main.asm"
 20261128T162630,none,"","a plain note, no command"
 20261128T162700,lk,"lktags","gg"
 20261128T162712,gg,"Googling","tzif file format"
+20261128T162800,lk,"commands","lksn git add"
 ```
 
 | Column | Meaning |
 | --- | --- |
 | `date` | Local time, ISO 8601 basic format `YYYYMMDDThhmmss` |
-| `tags` | The taxonomy key (`gg`, `diary`, ...), or `none` (shell line / plain note), or `lk` (LogKlerk's own commands and mode switches) |
-| `context` | Quoted string: the taxonomy context name, `bash` for commands, `lktags` / `commands` for `lk` entries, empty for plain notes |
+| `tags` | The taxonomy key (`gg`, `diary`, ...), `bash` (a shell command), `none` (a plain note), or `lk` (LogKlerk's own commands and mode switches) |
+| `context` | Quoted string: the taxonomy context name, the command name for `bash` rows (`git`, `ls`, ...), `lktags` / `commands` for `lk` entries, empty for plain notes |
 | `activity` | Quoted string: exactly what you typed |
+
+### Upgrading from v0.0.3
+
+- Shell commands are now logged as `bash,"git","git add x"` instead of `none,"bash","git add x"`. Old rows stay readable by `lkc`, but `lks` finds them only through their text.
+- Optional: add `LK_BANNER="true"` and `LK_SEARCH_LIMIT="100"` to `[settings]` (both default to these values when missing).
+- Optional: move your taxonomy into `~/.config/logklerk/taxonomy.conf`.
+- Rebuild with the new `src/modules/lks.asm` and `assets/banner.txt` in place (see [Build](#-build--installation)).
 
 ### Upgrading from v0.0.1 / v0.0.2
 
@@ -582,3 +686,4 @@ Config files, tags and commands are **not** shared across versions: re-create yo
 ## 📄 License
 
 This project is licensed under the MIT License. Feel free to fork, modify and improve!
+
