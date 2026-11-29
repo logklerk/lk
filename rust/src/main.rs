@@ -15,7 +15,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::os::raw::{c_char, c_int, c_long};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1427,7 +1427,7 @@ fn run_alias(kind: &TagKind, args: &[String]) -> i32 {
 // ============================================================================
 mod line_editor {
     use std::io::{self, BufRead, Read, Write};
-    use std::os::raw::{c_int, c_uchar, c_uint, c_ulong};
+    use std::os::raw::{c_int, c_uchar, c_uint};
 
     const STDIN_FILENO: c_int = 0;
     const TCSANOW: c_int = 0;
