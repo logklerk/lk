@@ -1,35 +1,49 @@
 # =====================================================================
-#  LogKlerk Assembly CSV Version  v0.0.3
+#  LogKlerk Assembly CSV Version  v0.0.4
 #  x86-64 Linux | GNU as (Intel syntax) | no libc, pure syscalls
 #
-#  Layout
-#    src/main.asm          core: config, logging, shell, lkset, REPL
-#    src/modules/lkc.asm   lkc log reader (pulled in with .include)
+#  Layout (repository: lk/assembly)
+#    src/main.asm          core: config, logging, shell, lkset, banner, REPL
+#    src/modules/lkc.asm   lkc  log reader   (pulled in with .include)
+#    src/modules/lks.asm   lks  log search   (pulled in with .include)
+#    assets/banner.txt     startup banner    (embedded with .incbin)
 #
-#  Build (from the repository root)
+#  Build (from lk/assembly)
 #           as --64 -g -I src src/main.asm -o lk.o
 #           ld -z noexecstack -z relro -z now -o lk lk.o
 #
-#  Changes from v0.0.2
+#  Changes from v0.0.3
+#    - NEW module lks (src/modules/lks.asm): search ALL log files (or one
+#      period) for rows holding every filter. See the header of lks.asm.
+#          lks newest|oldest [period] [filter ...]      lksn = lks newest
+#          lkso = lks oldest      lksn 2026 "riverwm"      lkso 20260415T03 vi
+#    - Linux commands, aliases and functions now also run in taxonomy
+#      (context) mode:  lk [[Googling]] > ls / vi / git ...  (falls back to
+#      /bin/sh when bash is missing, like basic mode)
+#    - Fix: taxonomy was only read up to the first 32 keys (TAX_MAX); now 256
+#    - NEW optional file ~/.config/logklerk/taxonomy.conf (first line
+#      [taxonomy]). It is read together with the [taxonomy] block of lk.conf;
+#      when a key exists in both, lk.conf wins (lkset only edits lk.conf)
+#    - Shell commands are logged with their own tag and the command name as
+#      context:   date,bash,"git","git add x"   (was  date,none,"bash",...)
+#      Plain notes keep   date,none,"","text"
+#    - NEW startup banner (interactive mode, TTY only) from assets/banner.txt
+#      plus three info lines. Switch: lk.conf [settings] LK_BANNER="true"|"false"
+#    - NEW settings: LK_BANNER, LK_SEARCH_LIMIT (rows lks shows, 0 = no limit)
+#    - lks, lksn and lkso are reserved words (cannot be taxonomy keys)
+#
+#  Changes from v0.0.2 (kept for history)
 #    - main.s -> main.asm; lkc moved out of main into src/modules/lkc.asm
-#    - All code comments are now in English
-#    - Timestamps are fully ISO 8601 basic format YYYYMMDDThhmmss (LOCAL time);
-#      the unusable .SSS milliseconds suffix was removed
-#    - context and activity are always written as quoted CSV strings:
+#    - Timestamps are ISO 8601 basic YYYYMMDDThhmmss (LOCAL time)
+#    - context and activity are always quoted CSV strings:
 #          YYYYMMDDThhmmss,lktags,"lkcontext","log activity"
 #    - Times are LOCAL time (zone from $TZ or /etc/localtime, TZif parsed
 #      without libc; falls back to UTC if no zone file is readable)
-#    - Default grey is a lighter grey (256-color 250)
 #    - lkc defaults to the current (local) day; "lkc all" lists every file
-#    - Default colors: orange date, yellow tags, purple context, grey activity
-#    - LK_NAME_FORMAT also accepts "hh" as the hour token (ISO notation)
-#    - Fix: entering/leaving taxonomy mode is logged as  lk,"lktags"
-#      (was  lktags,"")
-#    - Fix: the first word is optional as a command. A line whose first word
-#      is not a command is only logged as a note (tags "none", empty context)
-#      and is never run, so no more "command not found" noise
+#    - Fix: the first word is optional as a command; a line whose first word
+#      is not a command is only logged as a note and never run
 #    - Fix: Linux commands, aliases and functions from ~/.bashrc and
-#      ~/.profile work in basic mode AND in taxonomy (context) mode
+#      ~/.profile work in basic mode
 #
 #  INTERNAL REGISTER CONVENTION (same as System V AMD64)
 #    arguments    : rdi, rsi, rdx, rcx, r8, r9
@@ -88,7 +102,7 @@
         .equ OUTSZ,     65536
         .equ TAILWIN,   65536
         .equ TZMAX,     16384       # max size of a TZif zone file
-        .equ TAX_MAX,   32
+        .equ TAX_MAX,   256         # max taxonomy keys (lk.conf + taxonomy.conf)
 
 # =====================================================================
         .section .rodata
@@ -99,6 +113,8 @@ default_conf:
         .ascii "LK_DEFAULT_FORMAT=\".csv\"\n"
         .ascii "LK_TAIL_LINES=\"3\"\n"
         .ascii "LKSET_TAIL_LINES=\"3\"\n"
+        .ascii "LK_BANNER=\"true\"\n"
+        .ascii "LK_SEARCH_LIMIT=\"100\"\n"
         .ascii "[taxonomy]\n"
         .ascii "gg=\"Googling\"\n"
         .ascii "gam=\"Google AI Mode\"\n"
@@ -111,6 +127,7 @@ s_home_eq:      .asciz "HOME="
 s_nocolor_eq:   .asciz "NO_COLOR="
 s_homevar:      .asciz "$HOME"
 s_conf_suffix:  .asciz "/.config/logklerk/lk.conf"
+s_tax_suffix:   .asciz "/.config/logklerk/taxonomy.conf"
 s_tmp_ext:      .asciz ".tmp"
 s_default_dir:  .asciz "$HOME/.local/share/logklerk/"
 s_def_namefmt:  .asciz "YYYYMMDD"
@@ -126,6 +143,8 @@ s_k_namefmt:    .asciz "LK_NAME_FORMAT"
 s_k_defext:     .asciz "LK_DEFAULT_FORMAT"
 s_k_tail:       .asciz "LK_TAIL_LINES"
 s_k_lksettail:  .asciz "LKSET_TAIL_LINES"
+s_k_banner:     .asciz "LK_BANNER"
+s_k_lkslimit:   .asciz "LK_SEARCH_LIMIT"
 s_k_cdate:      .asciz "LK_COLOR_DATE"
 s_k_ctags:      .asciz "LK_COLOR_TAGS"
 s_k_cctx:       .asciz "LK_COLOR_CONTEXT"
@@ -133,6 +152,9 @@ s_k_cact:       .asciz "LK_COLOR_ACTIVITY"
 
 s_lk:           .asciz "lk"
 s_lkc:          .asciz "lkc"
+s_lks:          .asciz "lks"
+s_lksn:         .asciz "lksn"
+s_lkso:         .asciz "lkso"
 s_lkset:        .asciz "lkset"
 s_cd:           .asciz "cd"
 s_exit:         .asciz "exit"
@@ -175,11 +197,33 @@ s_probe_script:
 # words that may not be used as taxonomy keys (cstr list, ends with an empty string)
 s_reserved:     .asciz "lk"
                 .asciz "lkc"
+                .asciz "lks"
+                .asciz "lksn"
+                .asciz "lkso"
                 .asciz "lkset"
                 .asciz "cd"
                 .asciz "exit"
                 .asciz "quit"
                 .asciz ""
+
+# ---- banner (LK_BANNER) ----
+s_off_false:    .asciz "false"
+s_off_zero:     .asciz "0"
+s_off_no:       .asciz "no"
+s_off_off:      .asciz "off"
+banner_art:
+        .incbin "assets/banner.txt"
+        .equ banner_art_len, . - banner_art
+s_ban1:         .ascii "| LogKlerk (LK) Assembly CSV v0.0.4 | Github: https://github.com/regawaras/lk/ |\n"
+        .equ s_ban1_len, . - s_ban1
+s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget Brutal' -LK LogKlerking Creator |\n"
+        .equ s_ban2_len, . - s_ban2
+s_ban3a:        .ascii "| Hour Block: "
+        .equ s_ban3a_len, . - s_ban3a
+s_ban3b:        .ascii " | Source: "
+        .equ s_ban3b_len, . - s_ban3b
+s_ban3c:        .ascii " |\n"
+        .equ s_ban3c_len, . - s_ban3c
 
 s_header:       .ascii "date,tags,context,activity\n"
         .equ s_header_len, . - s_header
@@ -234,14 +278,16 @@ fn_tab:
         .byte 2,9,2,0
 
 m_usage:
-        .ascii "LogKlerk asm v0.0.3\n"
+        .ascii "LogKlerk asm v0.0.4\n"
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"
         .ascii "  lk lkc [all|filter] [asc|desc]   baca log (default: hari ini (waktu lokal); YYYY, YYYYMM, YYYYMMDD, YYYYMMDDThh, a-b)\n"
+        .ascii "  lk lks <newest|oldest> [periode] [filter...]   cari di semua log (lksn = newest, lkso = oldest)\n"
+        .ascii "                          periode: hh | YYYY | YYYYMM | YYYYMMDD | YYYYMMDDThh ; filter: kata, atau \"a\" \"b\" (semua harus cocok)\n"
         .ascii "  lk lkset taxonomy k=\"V\"      tambah/ubah taxonomy di lk.conf\n"
         .ascii "  lk <perintah...>        jalankan perintah/alias Linux dan catat sbg \"bash\"\n"
         .ascii "  <teks biasa>            kata pertama bukan perintah => hanya dicatat sbg catatan\n"
-        .ascii "config: ~/.config/logklerk/lk.conf   (semua waktu = waktu lokal)\n"
+        .ascii "config: ~/.config/logklerk/lk.conf (+ taxonomy.conf opsional)   (semua waktu = waktu lokal)\n"
         .equ m_usage_len, . - m_usage
 m_nohome:   .ascii "lk: variabel HOME tidak ada\n"
         .equ m_nohome_len, . - m_nohome
@@ -268,7 +314,7 @@ m_toomany:  .ascii "lk: terlalu banyak argumen (maks 64)\n"
 m_lkset_usage:
         .ascii "[!] pakai: lkset taxonomy key=\"Value\"  (key: huruf/angka/_/-, maks 32; value maks 128, tanpa tanda kutip)\n"
         .equ m_lkset_usage_len, . - m_lkset_usage
-m_reserved: .ascii "[!] lkset: key itu dicadangkan (lk, lkc, lkset, cd, exit, quit)\n"
+m_reserved: .ascii "[!] lkset: key itu dicadangkan (lk, lkc, lks, lksn, lkso, lkset, cd, exit, quit)\n"
         .equ m_reserved_len, . - m_reserved
 m_conf_big: .ascii "[!] lkset: lk.conf terlalu besar\n"
         .equ m_conf_big_len, . - m_conf_big
@@ -281,6 +327,7 @@ m_conf_wr:  .ascii "[!] lkset: gagal menulis lk.conf\n"
 fd:         .quad -1                # log file fd, -1 = not opened yet
 tail_lines: .quad 3
 lkset_tail: .quad 3
+lks_cfg_limit: .quad 100            # LK_SEARCH_LIMIT: rows shown by lks (0 = no limit)
 cli_flag:   .quad 0                 # 1 = invoked as `lk <args>`
 exit_code:  .quad 0
 color_on:   .quad 0
@@ -292,6 +339,8 @@ setting_tab:
         .quad s_k_defext,   0, ext_ptr
         .quad s_k_tail,     1, tail_lines
         .quad s_k_lksettail,1, lkset_tail
+        .quad s_k_banner,   0, banner_ptr
+        .quad s_k_lkslimit, 1, lks_cfg_limit
         .quad s_k_cdate,    0, col_ptr
         .quad s_k_ctags,    0, col_ptr+8
         .quad s_k_cctx,     0, col_ptr+16
@@ -325,6 +374,8 @@ dir_len:    .skip 8                 # expanded LK_DIR length (ends with '/')
 name_fmt_ptr: .skip 8
 ext_ptr:    .skip 8
 col_ptr:    .skip 32
+banner_ptr: .skip 8                 # LK_BANNER value (0 = not set => on)
+tax_lk_count: .skip 8               # taxonomy keys that came from lk.conf
 color_sgr:  .skip 32
 tax_count:  .skip 8
 in_pos:     .skip 8
@@ -364,6 +415,7 @@ tl_s:       .skip 8*32
 tl_e:       .skip 8*32
 exec_argv:  .skip 8*72
 mode_key:   .skip 64
+cmdctx:     .skip 64                # command name of the current line (context of "bash" rows)
 curname:    .skip 128
 tsbuf:      .skip 32
 termios:    .skip 64
@@ -376,6 +428,8 @@ pbuf2:      .skip PATHMAX
 confpath:   .skip PATHMAX
 tmppath:    .skip PATHMAX
 confbuf:    .skip CONFMAX+1
+taxbuf:     .skip CONFMAX+2        # taxonomy.conf
+taxpath:    .skip PATHMAX
 rawbuf:     .skip CONFMAX+2
 newbuf:     .skip NEWMAX+16
 outbuf:     .skip OUTSZ
@@ -1476,16 +1530,34 @@ emit_entry:
         ret
 
 # ---------------------------------------------------------------------
-# parse_config(): parse confbuf (NUL-terminated) IN-PLACE (key/value = pointers
-# into confbuf, no copying). [section], key="value", comments # ;, CRLF.
+# parse_config(): parse lk.conf (confbuf) and then the optional taxonomy.conf
+# (taxbuf). Both [taxonomy] blocks add to the SAME key table; lk.conf is read
+# first, so when a key exists in both files the lk.conf value wins (it is the
+# file lkset edits). tax_lk_count = how many keys came from lk.conf.
 # ---------------------------------------------------------------------
 parse_config:
+        lea     rdi, [rip+confbuf]
+        xor     esi, esi                    # no section until a [header]
+        call    parse_buf
+        mov     rax, [rip+tax_count]
+        mov     [rip+tax_lk_count], rax
+        lea     rdi, [rip+taxbuf]
+        mov     esi, 2                      # taxonomy.conf starts in [taxonomy]
+        call    parse_buf
+        ret
+
+# ---------------------------------------------------------------------
+# parse_buf(rdi=NUL-terminated config text, esi=initial section 0/1/2)
+# Parses IN-PLACE (key/value = pointers into the buffer, no copying).
+# [section], key="value", comments # ;, CRLF.  Sections: 1=[settings] 2=[taxonomy]
+# ---------------------------------------------------------------------
+parse_buf:
         push    rbx
         push    r12
         push    r13
         push    r14
-        lea     rbx, [rip+confbuf]
-        xor     r12d, r12d
+        mov     rbx, rdi
+        mov     r12d, esi
 .Lpc_line:
         cmp     byte ptr [rbx], 0
         je      .Lpc_done
@@ -1730,6 +1802,16 @@ validate_settings:
         mov     eax, 32
 .Lv_t4:
         mov     [rip+lkset_tail], rax
+        mov     rax, [rip+lks_cfg_limit]            # LK_SEARCH_LIMIT: 0..100000
+        test    rax, rax
+        jns     .Lv_l1
+        mov     eax, 100
+.Lv_l1:
+        cmp     rax, 100000
+        jbe     .Lv_l2
+        mov     eax, 100000
+.Lv_l2:
+        mov     [rip+lks_cfg_limit], rax
         xor     r9d, r9d
 .Lv_c:
         cmp     r9, 4
@@ -1754,15 +1836,16 @@ validate_settings:
         ret
 
 # ---------------------------------------------------------------------
-# read_conf_raw(rdi=dst[CONFMAX+1]) -> rax = length (NUL-terminated) / -1
+# read_conf_raw(rdi=dst[CONFMAX+1], rsi=path cstr) -> rax = length (NUL-terminated) / -1
+# (-1 = could not open; dst is NOT touched then)
 # ---------------------------------------------------------------------
 read_conf_raw:
         push    rbx
         push    r12
         push    r13
         mov     r13, rdi
+        mov     rdi, rsi
         mov     eax, SYS_open
-        lea     rdi, [rip+confpath]
         mov     esi, O_RDONLY|O_CLOEXEC
         xor     edx, edx
         syscall
@@ -1803,6 +1886,7 @@ read_conf_raw:
 # load_config(): read lk.conf into confbuf; empty/missing => default_conf
 load_config:
         lea     rdi, [rip+confbuf]
+        lea     rsi, [rip+confpath]
         call    read_conf_raw
         test    rax, rax
         jg      .Lld_out
@@ -1811,7 +1895,14 @@ load_config:
         lea     rdx, [rip+confbuf+CONFMAX]
         call    bcopy_z
         mov     byte ptr [rax], 0
-.Lld_out:
+.Lld_out:                                   # optional taxonomy.conf (missing = empty)
+        lea     rdi, [rip+taxbuf]
+        lea     rsi, [rip+taxpath]
+        call    read_conf_raw
+        test    rax, rax
+        jg      .Lld_ret
+        mov     byte ptr [rip+taxbuf], 0
+.Lld_ret:
         ret
 
 # build_conf_path(): confpath = $HOME/.config/logklerk/lk.conf ; tmppath = +".tmp"
@@ -1839,6 +1930,19 @@ build_conf_path:
         lea     rsi, [rip+s_tmp_ext]
         lea     rdx, [rip+tmppath+PATHMAX-1]
         call    bcopy_z
+        mov     byte ptr [rax], 0
+        lea     rdi, [rip+taxpath]          # taxpath = $HOME/.config/logklerk/taxonomy.conf
+        mov     rsi, [rip+home_ptr]
+        lea     rdx, [rip+taxpath+PATHMAX-16]
+        call    bcopy_z
+        test    rax, rax
+        jz      .Lbc_err
+        mov     rdi, rax
+        lea     rsi, [rip+s_tax_suffix]
+        lea     rdx, [rip+taxpath+PATHMAX-16]
+        call    bcopy_z
+        test    rax, rax
+        jz      .Lbc_err
         mov     byte ptr [rax], 0
         ret
 .Lbc_err:
@@ -1947,6 +2051,9 @@ mkdir_p:
 # init_config(): (re)load the whole configuration. Safe to call again on reload.
 init_config:
         mov     qword ptr [rip+tax_count], 0
+        mov     qword ptr [rip+tax_lk_count], 0
+        mov     qword ptr [rip+banner_ptr], 0
+        mov     qword ptr [rip+lks_cfg_limit], 100
         mov     qword ptr [rip+dir_ptr], 0
         mov     qword ptr [rip+name_fmt_ptr], 0
         mov     qword ptr [rip+ext_ptr], 0
@@ -2399,6 +2506,12 @@ do_cd:
         .include "modules/lkc.asm"
 
 # ---------------------------------------------------------------------
+# lks (log search) lives in its own module: src/modules/lks.asm
+# It reuses lkc's list_dir / fileptrs / filebuf, so it is included after lkc.
+# ---------------------------------------------------------------------
+        .include "modules/lks.asm"
+
+# ---------------------------------------------------------------------
 # is_tax_hdr(rdi=start (after spaces), rsi=end of line) -> eax 1 if "[taxonomy]"
 # CLOBBER: rax, rdx, rdi
 # ---------------------------------------------------------------------
@@ -2624,6 +2737,7 @@ cmd_lkset:
         mov     [rip+ks_elen], rdi
         # read the raw config (or the default)
         lea     rdi, [rip+rawbuf]
+        lea     rsi, [rip+confpath]
         call    read_conf_raw
         test    rax, rax
         jg      .Lls_have
@@ -2843,7 +2957,7 @@ cmd_lkset:
         call    init_config                 # RELOAD
         lea     rdi, [rip+s_taxblock]
         call    out_cstr
-        mov     r12, [rip+tax_count]
+        mov     r12, [rip+tax_lk_count]     # only the keys that live in lk.conf
         mov     rbx, r12
         sub     rbx, [rip+lkset_tail]
         jns     .Lls_pb
@@ -2968,12 +3082,26 @@ read_line:
 #
 # Classification of the first token (kind):
 #   1 exit/quit   2 "lk" itself   3 lkc   4 lkset   6 cd (builtin)
-#   5 taxonomy key   7 text in taxonomy mode   0 shell command / plain text
+#   5 taxonomy key   7 text/command in taxonomy mode   0 shell command / plain text
+#   8 lks   9 lksn (= lks newest)   10 lkso (= lks oldest)
 # Always LOG while/before the line runs => lkc sees its own line.
 # ---------------------------------------------------------------------
 .macro EMITL tag, ctx
         lea     rdi, [rip+\tag]
         lea     rsi, [rip+\ctx]
+        mov     rdx, r14
+        mov     rcx, r15
+        call    emit_entry
+        test    rax, rax
+        jnz     .Lhl_fatal
+.endm
+
+# EMITB: log the current line as a shell command:  tags "bash", context = command name
+.macro EMITB
+        mov     rdi, r14
+        call    set_cmdctx
+        lea     rdi, [rip+s_bash]
+        lea     rsi, [rip+cmdctx]
         mov     rdx, r14
         mov     rcx, r15
         call    emit_entry
@@ -3070,8 +3198,32 @@ handle_line:
         lea     rsi, [rip+s_lkset]
         call    streq
         test    eax, eax
-        jz      .Lhl_c3
+        jz      .Lhl_c2b
         mov     ebx, 4
+        jmp     .Lhl_cls_done
+.Lhl_c2b:
+        mov     rdi, r14
+        lea     rsi, [rip+s_lks]
+        call    streq
+        test    eax, eax
+        jz      .Lhl_c2c
+        mov     ebx, 8
+        jmp     .Lhl_cls_done
+.Lhl_c2c:
+        mov     rdi, r14
+        lea     rsi, [rip+s_lksn]
+        call    streq
+        test    eax, eax
+        jz      .Lhl_c2d
+        mov     ebx, 9
+        jmp     .Lhl_cls_done
+.Lhl_c2d:
+        mov     rdi, r14
+        lea     rsi, [rip+s_lkso]
+        call    streq
+        test    eax, eax
+        jz      .Lhl_c3
+        mov     ebx, 10
         jmp     .Lhl_cls_done
 .Lhl_c3:
         cmp     qword ptr [rip+cli_flag], 0
@@ -3118,6 +3270,8 @@ handle_line:
         je      .Lhl_cd
         cmp     ebx, 7
         je      .Lhl_mode
+        cmp     ebx, 8
+        jae     .Lhl_lks
         jmp     .Lhl_plain
 .Lhl_exit:
         EMITL   s_lk, s_commands
@@ -3144,6 +3298,12 @@ handle_line:
         mov     rdi, r12
         call    cmd_lkset
         jmp     .Lhl_done0
+.Lhl_lks:                                   # lks / lksn / lkso (ebx 8/9/10 => dir 0/1/2)
+        EMITL   s_lk, s_commands
+        mov     rdi, r12
+        lea     esi, [rbx-8]
+        call    cmd_lks
+        jmp     .Lhl_tail0
 .Lhl_tax:
         test    r13, r13
         jnz     .Lhl_oneshot
@@ -3179,7 +3339,7 @@ handle_line:
         mov     [r14+rcx], al
         jmp     .Lhl_tail0
 .Lhl_cd:
-        EMITL   s_none, s_bash
+        EMITB
         cmp     qword ptr [rip+line_trunc], 0
         jne     .Lhl_skiprun
         mov     rdi, r12
@@ -3209,6 +3369,10 @@ handle_line:
         test    rax, rax
         jnz     .Lhl_fatal_reap
         call    probe_finish
+        cmp     ebx, 2                              # bash unavailable => run it with /bin/sh
+        jne     .Lhl_tail0
+        mov     rdi, r14
+        call    run_shell_line
         jmp     .Lhl_tail0
 .Lhl_plain:
         cmp     qword ptr [rip+cli_flag], 0
@@ -3218,11 +3382,14 @@ handle_line:
         mov     rdi, r14
         call    probe_start                         # runs the line if its 1st word is a command
         mov     ebx, eax
-        lea     rdi, [rip+s_none]
-        lea     rsi, [rip+s_bash]
+        mov     rdi, r14
+        call    set_cmdctx                          # (does not touch ebx)
+        lea     rdi, [rip+s_bash]                   # command => tags "bash", context = command name
+        lea     rsi, [rip+cmdctx]
         test    ebx, ebx
         jnz     .Lhl_pl_log
-        lea     rsi, [rip+s_empty]                  # plain text => note: tags "none", empty context
+        lea     rdi, [rip+s_none]                   # plain text => note: tags "none", empty context
+        lea     rsi, [rip+s_empty]
 .Lhl_pl_log:
         mov     rdx, r14
         mov     rcx, r15
@@ -3236,12 +3403,12 @@ handle_line:
         call    run_shell_line
         jmp     .Lhl_tail0
 .Lhl_trunclog:
-        EMITL   s_none, s_bash
+        EMITB
 .Lhl_skiprun:
         ERR     m_trunc, m_trunc_len
         jmp     .Lhl_tail0
 .Lhl_cliplain:
-        EMITL   s_none, s_bash
+        EMITB
         call    run_cli
         mov     rax, [rip+last_status]
         mov     [rip+exit_code], rax
@@ -3261,6 +3428,131 @@ handle_line:
         pop     r14
         pop     r13
         pop     r12
+        pop     rbx
+        ret
+
+# ---------------------------------------------------------------------
+# set_cmdctx(rdi=line): cmdctx = first word of the line (h_toklen bytes) without
+# its directory part (/usr/bin/git -> git), max 63 bytes, NUL-terminated.
+# CLOBBER: rax, rcx, rdx, rsi, rdi, r8
+# ---------------------------------------------------------------------
+set_cmdctx:
+        mov     rcx, [rip+h_toklen]
+        lea     rdx, [rdi+rcx]              # end of the token
+        mov     rsi, rdi                    # start of the name
+        mov     r8, rdi
+.Lcx_f:
+        cmp     r8, rdx
+        jae     .Lcx_c
+        cmp     byte ptr [r8], '/'
+        jne     .Lcx_n
+        lea     rsi, [r8+1]
+.Lcx_n:
+        inc     r8
+        jmp     .Lcx_f
+.Lcx_c:
+        cmp     rsi, rdx                    # token ends with '/': keep it whole
+        jb      .Lcx_have
+        mov     rsi, rdi
+.Lcx_have:
+        lea     rdi, [rip+cmdctx]
+        xor     ecx, ecx
+.Lcx_l:
+        cmp     rsi, rdx
+        jae     .Lcx_d
+        cmp     ecx, 63
+        jae     .Lcx_d
+        mov     al, [rsi]
+        mov     [rdi+rcx], al
+        inc     rsi
+        inc     ecx
+        jmp     .Lcx_l
+.Lcx_d:
+        mov     byte ptr [rdi+rcx], 0
+        ret
+
+# ban_out(rsi=ptr, rdx=len, ecx=color column 0..3): colored only when stdout is a TTY
+ban_out:
+        cmp     qword ptr [rip+color_on], 0
+        je      out_bytes
+        jmp     out_colored
+
+# ---------------------------------------------------------------------
+# print_banner(): LK_BANNER (default on; "false"/"0"/"no"/"off" = off).
+# assets/banner.txt (embedded at build time) + three info lines.
+# CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11  (rbx preserved)
+# ---------------------------------------------------------------------
+print_banner:
+        push    rbx
+        mov     rbx, [rip+banner_ptr]
+        test    rbx, rbx
+        jz      .Lbn_on
+        mov     rdi, rbx
+        lea     rsi, [rip+s_off_false]
+        call    streq
+        test    eax, eax
+        jnz     .Lbn_ret
+        mov     rdi, rbx
+        lea     rsi, [rip+s_off_zero]
+        call    streq
+        test    eax, eax
+        jnz     .Lbn_ret
+        mov     rdi, rbx
+        lea     rsi, [rip+s_off_no]
+        call    streq
+        test    eax, eax
+        jnz     .Lbn_ret
+        mov     rdi, rbx
+        lea     rsi, [rip+s_off_off]
+        call    streq
+        test    eax, eax
+        jnz     .Lbn_ret
+.Lbn_on:
+        mov     edx, banner_art_len
+        test    edx, edx
+        jz      .Lbn_info
+        lea     rsi, [rip+banner_art]
+        xor     ecx, ecx
+        call    ban_out
+        cmp     byte ptr [rip+banner_art+banner_art_len-1], 10
+        je      .Lbn_info
+        mov     edi, 10
+        call    out_ch
+.Lbn_info:
+        lea     rsi, [rip+s_ban1]
+        mov     edx, s_ban1_len
+        mov     ecx, 1
+        call    ban_out
+        lea     rsi, [rip+s_ban2]
+        mov     edx, s_ban2_len
+        mov     ecx, 2
+        call    ban_out
+        lea     rsi, [rip+s_ban3a]
+        mov     edx, s_ban3a_len
+        mov     ecx, 3
+        call    ban_out
+        lea     rdi, [rip+tsbuf]
+        call    fmt_time
+        lea     rsi, [rip+tsbuf+8]                  # "Thhmmss"
+        mov     edx, 7
+        mov     ecx, 3
+        call    ban_out
+        lea     rsi, [rip+s_ban3b]
+        mov     edx, s_ban3b_len
+        mov     ecx, 3
+        call    ban_out
+        lea     rdi, [rip+confpath]
+        call    strlen
+        mov     rdx, rax
+        lea     rsi, [rip+confpath]
+        mov     ecx, 3
+        call    ban_out
+        lea     rsi, [rip+s_ban3c]
+        mov     edx, s_ban3c_len
+        mov     ecx, 3
+        call    ban_out
+        call    out_flush
+.Lbn_ret:
         pop     rbx
         ret
 
@@ -3310,6 +3602,7 @@ interactive:
         jnz     .Lia_loop
         mov     r12d, 1
         mov     [rip+is_tty], r12                   # remember: stdin is a TTY
+        call    print_banner                        # top of the session (LK_BANNER)
 .Lia_loop:
         test    r12d, r12d
         jz      .Lia_read
