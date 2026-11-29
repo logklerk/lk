@@ -22,7 +22,7 @@ LogKlerk comes in three flavors:
 | | **Rust version** (main) | **Shell version** (alternative) | **Assembly version** (experimental) |
 |---|---|---|---|
 | Status | `experimental` · `v0.0.3` | Original implementation | `experimental` · `v0.0.4` · CSV format |
-| Form | Single binary, `std` only, no crates | POSIX `sh` functions, sourced into your shell | Standalone x86-64 Linux binary, no libc, pure syscalls |
+| Form | Single binary, `std` only, no crates; `cargo install logklerk` | POSIX `sh` functions, sourced into your shell | Standalone x86-64 Linux binary, no libc, pure syscalls |
 | Best for | Speed, interactive mode, analytics, everyday use | Minimal systems, strict POSIX shells, zero compilation | Ultra-lightweight binary, zero dependencies, CSV logging |
 | Jump to | [Rust version](#-rust-version-main) | [Shell version](#-shell-version-alternative) | [Assembly version](#-assembly-version-v004) |
 
@@ -47,7 +47,17 @@ A port of the original shell modules into one binary with **no external dependen
 
 ## 🚀 Installation
 
-**1. Build**
+**1. Install**
+
+The easiest way is from [crates.io](https://crates.io/crates/logklerk) with Cargo:
+
+```bash
+cargo install logklerk
+```
+
+This builds and installs the `lk` binary into `~/.cargo/bin/`. Update later with `cargo install logklerk --force`.
+
+Or build from source:
 
 ```bash
 git clone https://github.com/regawaras/lk.git
@@ -65,9 +75,11 @@ lk/rust/
     └── default_tags.rs    # built-in tags, loaded via `mod default_tags;`
 ```
 
-The binary is built as `target/release/lk` (make sure `name = "lk"` is set in `Cargo.toml`).
+The binary is built as `target/release/lk` (the package is called `logklerk`, and the binary name `lk` is set in `Cargo.toml`).
 
 **2. Put the binary on your `PATH`**
+
+If you used `cargo install logklerk`, make sure `~/.cargo/bin` is on your `PATH` (rustup normally does this) and skip the copy step. If you built from source, copy the binary:
 
 ```bash
 install -m 755 target/release/lk ~/.local/bin/lk
@@ -686,4 +698,3 @@ Config files, tags and commands are **not** shared across versions: re-create yo
 ## 📄 License
 
 This project is licensed under the MIT License. Feel free to fork, modify and improve!
-
