@@ -1,5 +1,5 @@
 # =====================================================================
-#  LogKlerk lkc module  v0.0.3                       (src/modules/lkc.asm)
+#  LogKlerk lkc module  v0.0.5                       (src/modules/lkc.asm)
 #  Reads the CSV logs: date filter, asc/desc order, colored output.
 #
 #  Pulled into src/main.asm with   .include "modules/lkc.asm"
@@ -47,10 +47,8 @@ lkc_hilen:  .skip 8
 lkc_lo:     .skip 24                # filter lower bound (prefix compare)
 lkc_hi:     .skip 24                # filter upper bound (prefix compare)
 file_count: .skip 8
-fileptrs:   .skip 8*MAXFILES        # pointers to file names inside dirbuf
-lineptrs:   .skip 8*LINEPTRS        # matching rows of the current file
-dirbuf:     .skip DIRSZ
-filebuf:    .skip FILEMAX+1
+# v0.0.5: filebuf, lineptrs, dirbuf and fileptrs live at the top of the .bss
+# in main.asm (largest buffers first, 64-byte aligned).
 
         .text
 
@@ -334,7 +332,9 @@ lkc_one_file:
         test    rax, rax
         jle     .Lof2_rdd
         add     r12, rax
-        jmp     .Lof2_rd
+        cmp     rax, rdx                    # short read of a regular file = EOF
+        jae     .Lof2_rd
+        jmp     .Lof2_rdd
 .Lof2_rdd:
         mov     eax, SYS_close
         mov     rdi, rbx

@@ -1,5 +1,5 @@
 # =====================================================================
-#  LogKlerk lks module  v0.0.4                       (src/modules/lks.asm)
+#  LogKlerk lks module  v0.0.5                       (src/modules/lks.asm)
 #  Searches ALL log files (or one period) for rows that hold every filter.
 #
 #  Pulled into src/main.asm with   .include "modules/lks.asm"   (AFTER lkc.asm:
@@ -27,12 +27,14 @@
 #                                                    lksn "vi" ".md"
 #           - both can be mixed (max 16 filters, 2 KiB in total)
 #
-#  output   rows are printed oldest -> newest, so the NEWEST row ends up right
-#           above the input line. LK_SEARCH_LIMIT (default 100, 0 = no limit)
-#           caps the rows shown: "newest" keeps the LAST N matches, "oldest"
-#           keeps the FIRST N matches. Rows of lk's own commands (tags "lk":
-#           lkc / lks / exit / mode switches) are never matched, so a search
-#           does not find itself.
+#  output   (v0.0.5) lksn prints the NEWEST row first and goes back in time
+#           (descending); lkso prints the OLDEST row first and goes forward
+#           (ascending). LK_SEARCH_LIMIT (default 100, 0 = no limit) caps the
+#           rows shown: the first N rows of that order. Rows of lk's own
+#           commands (tags "lk": lkc / lks / exit / mode switches) are never
+#           matched, so a search does not find itself.
+#           (v0.0.4 printed both oldest -> newest, so with fewer matches than
+#           the limit lksn and lkso looked identical.)
 # =====================================================================
 
         .equ LKS_MAXF,    16        # filters per search
@@ -50,8 +52,8 @@ m_lks_many: .ascii "[!] lks: too much / too long filter (maks 16, 2 KiB)\n"
 m_lks_nodir:.ascii "[!] lks: unable to read the log folder\n"
         .equ m_lks_nodir_len, . - m_lks_nodir
 s_lks_pre:      .asciz "[!] lks "
-s_lks_last:     .asciz ": last "
-s_lks_first:    .asciz ": first "
+s_lks_last:     .asciz ": top "
+s_lks_first:    .asciz ": top "
 s_lks_colon:    .asciz ": "
 s_lks_of:       .asciz " of "
 s_lks_match:    .asciz " matches\n"
@@ -66,7 +68,7 @@ lks_pfxlen:     .skip 8             # period prefix length (0 = none)
 lks_pfx:        .skip 24            # period prefix compared with the start of a row
 lks_seen:       .skip 8             # matching rows counted so far
 lks_printed:    .skip 8             # rows printed so far
-lks_skip:       .skip 8             # matches to skip before printing
+lks_rev:        .skip 8             # 1 = print pass walks newest -> oldest
 lks_total:      .skip 8             # matches found by the counting pass
 lks_fptr:       .skip 8*LKS_MAXF    # filter pointers (inside lks_fbuf)
 lks_flen:       .skip 8*LKS_MAXF    # filter lengths
@@ -116,7 +118,9 @@ lks_load:
         test    rax, rax
         jle     .Lql_done
         add     r12, rax
-        jmp     .Lql_rd
+        cmp     rax, rdx                    # short read of a regular file = EOF
+        jae     .Lql_rd
+        jmp     .Lql_done
 .Lql_done:
         mov     eax, SYS_close
         mov     rdi, rbx
@@ -219,8 +223,10 @@ lks_row_match:
 
 # ---------------------------------------------------------------------
 # lks_scan(edi = 0 count only / 1 count + print)
-# Walks every log file oldest -> newest. Match number i (0-based) is printed
-# when i >= lks_skip and fewer than the limit rows were printed.
+# Count pass: files oldest -> newest, rows top -> bottom. Print pass: when
+# lks_dir = 1 (newest) the files AND the rows inside each file are walked
+# backwards, so the newest match comes out first; otherwise forwards. The
+# print pass stops as soon as LK_SEARCH_LIMIT rows were printed.
 # CLOBBER: everything caller-saved (rbx, rbp, r12-r15 preserved)
 # ---------------------------------------------------------------------
 lks_scan:
@@ -233,26 +239,37 @@ lks_scan:
         mov     r15d, edi
         mov     qword ptr [rip+lks_seen], 0
         mov     qword ptr [rip+lks_printed], 0
+        xor     eax, eax                    # lks_rev = print pass AND newest
+        test    r15d, r15d
+        jz      .Lqs_setrev
+        cmp     qword ptr [rip+lks_dir], 1
+        jne     .Lqs_setrev
+        mov     eax, 1
+.Lqs_setrev:
+        mov     [rip+lks_rev], rax
         xor     r12d, r12d
         mov     r13, [rip+file_count]
 .Lqs_file:
         cmp     r12, r13
         jae     .Lqs_ret
-        test    r15d, r15d                  # print pass: stop once the limit is reached
-        jz      .Lqs_open
-        mov     rcx, [rip+lks_cfg_limit]
-        test    rcx, rcx
-        jz      .Lqs_open
-        cmp     [rip+lks_printed], rcx
-        jae     .Lqs_ret
-.Lqs_open:
+        mov     rax, r12                    # file index (reversed when walking back)
+        cmp     qword ptr [rip+lks_rev], 0
+        je      .Lqs_idx
+        mov     rax, r13
+        dec     rax
+        sub     rax, r12
+.Lqs_idx:
         lea     rcx, [rip+fileptrs]
-        mov     rdi, [rcx+r12*8]
+        mov     rdi, [rcx+rax*8]
         inc     r12
         call    lks_load
         test    rax, rax
         jle     .Lqs_file
-        lea     rbx, [rip+filebuf]
+        lea     r14, [rip+filebuf]
+        lea     rbx, [r14+rax]              # rbx = end of the data
+        cmp     qword ptr [rip+lks_rev], 0
+        jne     .Lqs_rln
+        mov     rbx, r14                    # forward: rbx = cursor, r14 = end
         lea     r14, [rbx+rax]
 .Lqs_ln:
         cmp     rbx, r14
@@ -269,8 +286,28 @@ lks_scan:
         mov     byte ptr [rbx], 0
         mov     r9, rbx
         inc     rbx
+        jmp     .Lqs_row
+.Lqs_rln:                                   # backwards: rbx = end of the line, r14 = start of data
+        cmp     rbx, r14
+        jbe     .Lqs_file
+        mov     byte ptr [rbx], 0
+        mov     r9, rbx
+        mov     rbp, rbx
+.Lqs_rb:
+        cmp     rbp, r14
+        jbe     .Lqs_rbd
+        cmp     byte ptr [rbp-1], 10
+        je      .Lqs_rbd
+        dec     rbp
+        jmp     .Lqs_rb
+.Lqs_rbd:
+        mov     rbx, r14                    # next line ends at the '\n' before this one
+        cmp     rbp, r14
+        jbe     .Lqs_row
+        lea     rbx, [rbp-1]
+.Lqs_row:
         cmp     r9, rbp
-        jbe     .Lqs_ln                     # empty line
+        jbe     .Lqs_next                   # empty line
         cmp     byte ptr [r9-1], 13
         jne     .Lqs_cr
         mov     byte ptr [r9-1], 0
@@ -278,29 +315,28 @@ lks_scan:
         movzx   eax, byte ptr [rbp]         # rows start with a digit (skips the header)
         sub     eax, '0'
         cmp     eax, 9
-        ja      .Lqs_ln
+        ja      .Lqs_next
         mov     rdi, rbp
         call    lks_row_match
         test    eax, eax
-        jz      .Lqs_ln
-        mov     rax, [rip+lks_seen]
+        jz      .Lqs_next
         inc     qword ptr [rip+lks_seen]
         test    r15d, r15d
-        jz      .Lqs_ln
-        cmp     rax, [rip+lks_skip]
-        jb      .Lqs_ln
-        mov     rcx, [rip+lks_cfg_limit]
-        test    rcx, rcx
-        jz      .Lqs_pr
-        cmp     [rip+lks_printed], rcx
-        jae     .Lqs_ln
-.Lqs_pr:
+        jz      .Lqs_next
         mov     rdi, rbp
         call    strlen
         mov     rdx, rax
         mov     rsi, rbp
         call    print_row
         inc     qword ptr [rip+lks_printed]
+        mov     rcx, [rip+lks_cfg_limit]
+        test    rcx, rcx
+        jz      .Lqs_next
+        cmp     [rip+lks_printed], rcx
+        jae     .Lqs_ret                    # limit reached: stop scanning
+.Lqs_next:
+        cmp     qword ptr [rip+lks_rev], 0
+        jne     .Lqs_rln
         jmp     .Lqs_ln
 .Lqs_ret:
         pop     r15
@@ -672,7 +708,6 @@ cmd_lks:
         test    rax, rax
         jnz     .Lqc_nodir
         xor     edi, edi                    # pass 1: count the matches
-        mov     qword ptr [rip+lks_skip], 0
         call    lks_scan
         mov     rax, [rip+lks_seen]
         mov     [rip+lks_total], rax
@@ -682,19 +717,8 @@ cmd_lks:
         call    out_cstr
         jmp     .Lqc_flush
 .Lqc_some:
-        mov     r12, [rip+lks_cfg_limit]    # newest keeps the LAST limit matches
-        xor     r14d, r14d
-        cmp     qword ptr [rip+lks_dir], 1
-        jne     .Lqc_sum
-        test    r12, r12
-        jz      .Lqc_sum
-        mov     rax, [rip+lks_total]
-        cmp     rax, r12
-        jbe     .Lqc_sum
-        sub     rax, r12
-        mov     r14, rax
-        mov     [rip+lks_skip], rax
-.Lqc_sum:                                   # summary line:  [!] lks newest: last 100 of 340 matches
+        mov     r12, [rip+lks_cfg_limit]    # both directions show the first `limit` rows of their order
+.Lqc_sum:                                   # summary line:  [!] lks newest: top 100 of 340 matches
         lea     rdi, [rip+s_lks_pre]
         call    out_cstr
         lea     rdi, [rip+s_newest]

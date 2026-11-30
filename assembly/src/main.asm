@@ -1,5 +1,5 @@
 # =====================================================================
-#  LogKlerk Assembly CSV Version  v0.0.4
+#  LogKlerk Assembly CSV Version  v0.0.5
 #  x86-64 Linux | GNU as (Intel syntax) | no libc, pure syscalls
 #
 #  Layout (repository: lk/assembly)
@@ -11,39 +11,6 @@
 #  Build (from lk/assembly)
 #           as --64 -g -I src src/main.asm -o lk.o
 #           ld -z noexecstack -z relro -z now -o lk lk.o
-#
-#  Changes from v0.0.3
-#    - NEW module lks (src/modules/lks.asm): search ALL log files (or one
-#      period) for rows holding every filter. See the header of lks.asm.
-#          lks newest|oldest [period] [filter ...]      lksn = lks newest
-#          lkso = lks oldest      lksn 2026 "riverwm"      lkso 20260415T03 vi
-#    - Linux commands, aliases and functions now also run in taxonomy
-#      (context) mode:  lk [[Googling]] > ls / vi / git ...  (falls back to
-#      /bin/sh when bash is missing, like basic mode)
-#    - Fix: taxonomy was only read up to the first 32 keys (TAX_MAX); now 256
-#    - NEW optional file ~/.config/logklerk/taxonomy.conf (first line
-#      [taxonomy]). It is read together with the [taxonomy] block of lk.conf;
-#      when a key exists in both, lk.conf wins (lkset only edits lk.conf)
-#    - Shell commands are logged with their own tag and the command name as
-#      context:   date,bash,"git","git add x"   (was  date,none,"bash",...)
-#      Plain notes keep   date,none,"","text"
-#    - NEW startup banner (interactive mode, TTY only) from assets/banner.txt
-#      plus three info lines. Switch: lk.conf [settings] LK_BANNER="true"|"false"
-#    - NEW settings: LK_BANNER, LK_SEARCH_LIMIT (rows lks shows, 0 = no limit)
-#    - lks, lksn and lkso are reserved words (cannot be taxonomy keys)
-#
-#  Changes from v0.0.2 (kept for history)
-#    - main.s -> main.asm; lkc moved out of main into src/modules/lkc.asm
-#    - Timestamps are ISO 8601 basic YYYYMMDDThhmmss (LOCAL time)
-#    - context and activity are always quoted CSV strings:
-#          YYYYMMDDThhmmss,lktags,"lkcontext","log activity"
-#    - Times are LOCAL time (zone from $TZ or /etc/localtime, TZif parsed
-#      without libc; falls back to UTC if no zone file is readable)
-#    - lkc defaults to the current (local) day; "lkc all" lists every file
-#    - Fix: the first word is optional as a command; a line whose first word
-#      is not a command is only logged as a note and never run
-#    - Fix: Linux commands, aliases and functions from ~/.bashrc and
-#      ~/.profile work in basic mode
 #
 #  INTERNAL REGISTER CONVENTION (same as System V AMD64)
 #    arguments    : rdi, rsi, rdx, rcx, r8, r9
@@ -76,6 +43,7 @@
         .equ SYS_getdents64,    217
         .equ SYS_clock_gettime, 228
         .equ SYS_dup2,          33
+        .equ SYS_pread64,       17
         .equ SYS_pipe2,         293
 
 # ---------- open() flags ----------
@@ -174,26 +142,32 @@ s_exec_arg:     .asciz "exec \"$@\""
 s_tz_eq:        .asciz "TZ="
 s_zoneinfo:     .asciz "/usr/share/zoneinfo/"
 s_localtime:    .asciz "/etc/localtime"
-s_bash_path:    .asciz "/bin/bash"
 s_bash_name:    .asciz "bash"
 s_dash_i:       .asciz "-i"
 # Probe script run as:  bash [-i] -c <script> lk <line>   (fd 3 = pipe to lk)
+# (or  sh -c <script> lk <line>  when no bash can be started; POSIX only)
 # It reports on fd 3 whether the FIRST WORD of the line is a command, alias,
 # function, builtin or keyword ("1") or plain text ("0"). Only for "1" does it
 # then run the whole line, so plain text never produces "command not found".
+# expand_aliases: without a TTY bash does not expand aliases, so ~/.profile
+# aliases were reported as plain text.
 s_probe_script:
+        .ascii "shopt -s expand_aliases 2>/dev/null\n"
         .ascii "[ -r \"$HOME/.profile\" ] && . \"$HOME/.profile\" >/dev/null 2>&1\n"
         .ascii "unset HISTFILE\n"
         .ascii "w=${1%%[[:space:]|&;<>()]*}\n"
         .ascii "case $w in\n"
         .ascii "\"\") ok=1;;\n"
         .ascii "*=*) ok=1;;\n"
-        .ascii "\"~\"/*) type -- \"$HOME${w#\\~}\" >/dev/null 2>&1 && ok=1 || ok=0;;\n"
-        .ascii "*) type -- \"$w\" >/dev/null 2>&1 && ok=1 || ok=0;;\n"
+        .ascii "-*) ok=0;;\n"
+        .ascii "\"~\"/*) type \"$HOME${w#\\~}\" >/dev/null 2>&1 && ok=1 || ok=0;;\n"
+        .ascii "*) type \"$w\" >/dev/null 2>&1 && ok=1 || ok=0;;\n"
         .ascii "esac\n"
         .ascii "echo $ok >&3\n"
         .ascii "exec 3>&-\n"
         .asciz "[ \"$ok\" = 1 ] && eval \"$1\"\n"
+s_path_eq:      .asciz "PATH="
+s_defpath:      .asciz "/usr/local/bin:/usr/bin:/bin:/run/current-system/sw/bin"
 # words that may not be used as taxonomy keys (cstr list, ends with an empty string)
 s_reserved:     .asciz "lk"
                 .asciz "lkc"
@@ -206,6 +180,15 @@ s_reserved:     .asciz "lk"
                 .asciz "quit"
                 .asciz ""
 
+# kind codes used by handle_line: 3 lkc, 4 lkset, 8 lks, 9 lksn, 10 lkso
+kw_tab:
+        .long s_lkc,   3
+        .long s_lkset, 4
+        .long s_lks,   8
+        .long s_lksn,  9
+        .long s_lkso,  10
+        .long 0
+
 # ---- banner (LK_BANNER) ----
 s_off_false:    .asciz "false"
 s_off_zero:     .asciz "0"
@@ -214,7 +197,7 @@ s_off_off:      .asciz "off"
 banner_art:
         .incbin "assets/banner.txt"
         .equ banner_art_len, . - banner_art
-s_ban1:         .ascii "| LogKlerk (LK) Assembly CSV v0.0.4 | Github: https://github.com/regawaras/lk/ |\n"
+s_ban1:         .ascii "| LogKlerk (LK) Assembly CSV v0.0.5 | Github: https://github.com/regawaras/lk/ |\n"
         .equ s_ban1_len, . - s_ban1
 s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget Brutal' -LK LogKlerking Creator |\n"
         .equ s_ban2_len, . - s_ban2
@@ -224,6 +207,18 @@ s_ban3b:        .ascii " | Source: "
         .equ s_ban3b_len, . - s_ban3b
 s_ban3c:        .ascii " |\n"
         .equ s_ban3c_len, . - s_ban3c
+# {ptr, len (-1 = cstr), color column} as 32-bit values; ends with a 0 pointer
+# (static, non-PIE image: every address fits in 32 bits)
+banner_tab:
+        .long banner_art, banner_art_len, 0
+        .long s_ban1,     s_ban1_len,     1
+        .long s_ban2,     s_ban2_len,     2
+        .long s_ban3a,    s_ban3a_len,    3
+        .long tsbuf+8,    7,              3         # "Thhmmss"
+        .long s_ban3b,    s_ban3b_len,    3
+        .long confpath,   -1,             3
+        .long s_ban3c,    s_ban3c_len,    3
+        .long 0
 
 s_header:       .ascii "date,tags,context,activity\n"
         .equ s_header_len, . - s_header
@@ -278,7 +273,7 @@ fn_tab:
         .byte 2,9,2,0
 
 m_usage:
-        .ascii "LogKlerk asm v0.0.4\n"
+        .ascii "LogKlerk asm v0.0.5\n"
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"
         .ascii "  lk lkc [all|filter] [asc|desc]   baca log (default: hari ini (waktu lokal); YYYY, YYYYMM, YYYYMMDD, YYYYMMDDThh, a-b)\n"
@@ -364,7 +359,51 @@ col_defaults:
 
 # =====================================================================
         .section .bss
-        .balign 16
+# ---- .bss layout (v0.0.5) ----
+# Ordered from the LARGEST buffer to the smallest variable, so no padding is
+# wasted between them. BSS = 16-byte aligned symbol, size rounded up to a
+# multiple of 16, so the next symbol is aligned too (never an odd address
+# like v0.0.4's rawbuf/newbuf). The first four are 64-byte (cache line)
+# aligned. Nothing here is ever zero-filled by the program: pages are only
+# touched when something is really read into them (lazy touch).
+        .macro BSS name, size, al=16
+        .balign \al
+\name:  .skip ((\size)+15)&-16
+        .endm
+
+        BSS filebuf,   FILEMAX+1, 64        # one CSV file read by lkc / lks (4 MiB)
+        BSS lineptrs,  8*LINEPTRS, 64       # matching rows of the current file
+        BSS dirbuf,    DIRSZ, 64            # getdents64 buffer
+        BSS outbuf,    OUTSZ, 64            # stdout buffer
+        BSS tailbuf,   TAILWIN              # show_tail window
+        BSS fileptrs,  8*MAXFILES           # pointers to file names inside dirbuf
+        BSS newbuf,    NEWMAX+16            # new config (lkset)
+        BSS tzbuf,     TZMAX+16             # zone file
+        BSS confbuf,   CONFMAX+1            # lk.conf
+        BSS taxbuf,    CONFMAX+2            # taxonomy.conf
+        BSS rawbuf,    CONFMAX+2            # raw lk.conf for lkset
+        BSS entrybuf,  ENTRYMAX             # one CSV line
+        BSS pathbuf,   PATHMAX
+        BSS pbuf2,     PATHMAX
+        BSS confpath,  PATHMAX
+        BSS tmppath,   PATHMAX
+        BSS taxpath,   PATHMAX
+        BSS inbuf,     INBUF_SZ
+        BSS linebuf,   LINEMAX+1
+        BSS actbuf,    ACTMAX+1
+        BSS tax_keys,  8*TAX_MAX            # pointer to key   (inside confbuf)
+        BSS tax_vals,  8*TAX_MAX            # pointer to value (inside confbuf)
+        BSS exec_argv, 8*72
+        BSS tl_s,      8*32
+        BSS tl_e,      8*32
+        BSS curname,   128
+        BSS termios,   64
+        BSS mode_key,  64
+        BSS cmdctx,    64                   # command name of the current line (context of "bash" rows)
+        BSS col_ptr,   32
+        BSS color_sgr, 32
+        BSS tsbuf,     32
+        .balign 16                          # --- 8-byte variables / flags (smallest) ---
 argc:       .skip 8
 argv_ptr:   .skip 8
 envp_ptr:   .skip 8
@@ -373,10 +412,8 @@ dir_ptr:    .skip 8                 # raw LK_DIR value (points into confbuf)
 dir_len:    .skip 8                 # expanded LK_DIR length (ends with '/')
 name_fmt_ptr: .skip 8
 ext_ptr:    .skip 8
-col_ptr:    .skip 32
 banner_ptr: .skip 8                 # LK_BANNER value (0 = not set => on)
 tax_lk_count: .skip 8               # taxonomy keys that came from lk.conf
-color_sgr:  .skip 32
 tax_count:  .skip 8
 in_pos:     .skip 8
 in_len:     .skip 8
@@ -396,9 +433,9 @@ tz_tsz:     .skip 8                 # transition time size: 4 or 8 bytes
 tz_times:   .skip 8                 # -> transition times (big endian)
 tz_idx:     .skip 8                 # -> transition type indexes
 tz_tt:      .skip 8                 # -> ttinfo records (6 bytes each)
-tzbuf:      .skip TZMAX+16
 probe_pid:  .skip 8                 # pid of the bash probe child (0 = none)
 probe_res:  .skip 8                 # byte read from the probe pipe
+probe_mode: .skip 8                 # 0 = probe with bash, 1 = probe with sh
 pipefds:    .skip 8                 # int[2] of pipe2()
 is_tty:     .skip 8                 # 1 = stdin is a TTY (interactive bash allowed)
 chbuf:      .skip 8
@@ -409,31 +446,6 @@ ks_reple:   .skip 8
 ks_inspos:  .skip 8
 ks_keyfound:.skip 8
 ks_taxfound:.skip 8
-tax_keys:   .skip 8*TAX_MAX         # pointer to key   (inside confbuf)
-tax_vals:   .skip 8*TAX_MAX         # pointer to value (inside confbuf)
-tl_s:       .skip 8*32
-tl_e:       .skip 8*32
-exec_argv:  .skip 8*72
-mode_key:   .skip 64
-cmdctx:     .skip 64                # command name of the current line (context of "bash" rows)
-curname:    .skip 128
-tsbuf:      .skip 32
-termios:    .skip 64
-linebuf:    .skip LINEMAX+1
-actbuf:     .skip ACTMAX+1
-inbuf:      .skip INBUF_SZ
-entrybuf:   .skip ENTRYMAX
-pathbuf:    .skip PATHMAX
-pbuf2:      .skip PATHMAX
-confpath:   .skip PATHMAX
-tmppath:    .skip PATHMAX
-confbuf:    .skip CONFMAX+1
-taxbuf:     .skip CONFMAX+2        # taxonomy.conf
-taxpath:    .skip PATHMAX
-rawbuf:     .skip CONFMAX+2
-newbuf:     .skip NEWMAX+16
-outbuf:     .skip OUTSZ
-tailbuf:    .skip TAILWIN
 
 # =====================================================================
         .text
@@ -767,7 +779,9 @@ tz_load:
         test    rax, rax
         jle     .Ltz_cl
         add     r8, rax
-        jmp     .Ltz_rd
+        cmp     rax, rdx                    # short read of a regular file = EOF
+        jae     .Ltz_rd
+        jmp     .Ltz_cl
 .Ltz_cl:
         mov     eax, SYS_close
         mov     rdi, rbx
@@ -1867,7 +1881,9 @@ read_conf_raw:
         test    rax, rax
         jle     .Lrc_close
         add     r12, rax
-        jmp     .Lrc_rd
+        cmp     rax, rdx                    # short read of a regular file = EOF
+        jae     .Lrc_rd
+        jmp     .Lrc_close
 .Lrc_close:
         mov     eax, SYS_close
         mov     rdi, rbx
@@ -2128,19 +2144,17 @@ show_tail:
         mov     r13, r12
         sub     r13, TAILWIN
 .Lst_seek:
-        mov     eax, SYS_lseek
-        mov     rdi, rbx
-        mov     rsi, r13
-        xor     edx, edx
-        syscall
-        xor     r14d, r14d
+        xor     r14d, r14d                  # (pread64: no second lseek needed)
 .Lst_rd:
-        mov     rdx, TAILWIN
+        mov     rdx, r12                    # bytes left in the window = size - offset
+        sub     rdx, r13
         sub     rdx, r14
-        jz      .Lst_rdd
+        jbe     .Lst_rdd
         lea     rsi, [rip+tailbuf]
         add     rsi, r14
-        xor     eax, eax
+        mov     r10, r13
+        add     r10, r14
+        mov     eax, SYS_pread64
         mov     rdi, rbx
         syscall
         cmp     rax, EINTR_NEG
@@ -2346,6 +2360,7 @@ run_cli:
 # this returns (while the command already runs) and then MUST call
 # probe_finish() to reap the child.  "-i" (so ~/.bashrc aliases load) is
 # only used when stdin is a TTY.
+# probe_mode (0 = bash, 1 = sh) selects the shell. Use probe_run().
 # CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
 # ---------------------------------------------------------------------
 probe_start:
@@ -2363,6 +2378,12 @@ probe_start:
         lea     rax, [rip+s_bash_name]
         mov     [rdx], rax
         mov     ecx, 1
+        cmp     qword ptr [rip+probe_mode], 0
+        je      .Lpb_bashi
+        lea     rax, [rip+s_sh_name]                # sh mode: sh -c script lk line
+        mov     [rdx], rax
+        jmp     .Lpb_noi
+.Lpb_bashi:
         cmp     qword ptr [rip+is_tty], 0
         je      .Lpb_noi
         lea     rax, [rip+s_dash_i]
@@ -2424,11 +2445,20 @@ probe_start:
         mov     edi, [rip+pipefds+4]
         mov     esi, 3
         syscall
-        lea     rdi, [rip+s_bash_path]
+        cmp     qword ptr [rip+probe_mode], 0
+        jne     .Lpb_chsh
+        lea     rdi, [rip+s_bash_name]              # bash found through $PATH
+        jmp     .Lpb_chx
+.Lpb_chsh:
+        lea     rdi, [rip+s_bin_sh]                 # sh mode: /bin/sh first, then $PATH
         lea     rsi, [rip+exec_argv]
         mov     rdx, [rip+envp_ptr]
         mov     eax, SYS_execve
         syscall
+        lea     rdi, [rip+s_sh_name]
+.Lpb_chx:
+        call    exec_path
+.Lpb_chdie:
         mov     edi, 127
         mov     eax, SYS_exit
         syscall
@@ -2443,6 +2473,87 @@ probe_start:
         mov     qword ptr [rip+probe_pid], 0
         mov     eax, 2
         pop     r12
+        pop     rbx
+        ret
+
+# ---------------------------------------------------------------------
+# exec_path(rdi=name cstr): execve(<dir>/name, exec_argv, envp) for every
+# directory of $PATH (default /usr/local/bin:/usr/bin:/bin). Empty entries
+# are skipped. Returns ONLY when nothing could be executed (child process
+# only: it uses pbuf2 as scratch).  CLOBBER: rax, rcx, rdx, rsi, rdi, r8, r11
+# ---------------------------------------------------------------------
+exec_path:
+        push    rbx
+        push    r13
+        mov     r13, rdi
+        lea     rdi, [rip+s_path_eq]
+        mov     rsi, [rip+envp_ptr]
+        call    getenv
+        test    rax, rax
+        jnz     .Lep_have
+        lea     rax, [rip+s_defpath]
+.Lep_have:
+        mov     rbx, rax
+.Lep_dir:
+        lea     rdi, [rip+pbuf2]
+        lea     rdx, [rip+pbuf2+PATHMAX-64]
+.Lep_cp:
+        mov     al, [rbx]
+        test    al, al
+        jz      .Lep_ex
+        cmp     al, ':'
+        je      .Lep_ex
+        inc     rbx
+        cmp     rdi, rdx                            # overlong entry: keep scanning
+        jae     .Lep_cp
+        mov     [rdi], al
+        inc     rdi
+        jmp     .Lep_cp
+.Lep_ex:
+        lea     rax, [rip+pbuf2]
+        cmp     rdi, rax                            # empty entry: skip (never run from cwd)
+        je      .Lep_nx
+        mov     byte ptr [rdi], '/'
+        inc     rdi
+        mov     rsi, r13
+        lea     rdx, [rip+pbuf2+PATHMAX-1]
+        call    bcopy_z
+        test    rax, rax
+        jz      .Lep_nx
+        mov     byte ptr [rax], 0
+        lea     rdi, [rip+pbuf2]
+        lea     rsi, [rip+exec_argv]
+        mov     rdx, [rip+envp_ptr]
+        mov     eax, SYS_execve
+        syscall
+.Lep_nx:
+        cmp     byte ptr [rbx], 0
+        je      .Lep_ret
+        inc     rbx                                 # step over ':'
+        jmp     .Lep_dir
+.Lep_ret:
+        pop     r13
+        pop     rbx
+        ret
+
+# ---------------------------------------------------------------------
+# probe_run(rdi=line cstr) -> rax 0 / 1 / 2 (same meaning as probe_start)
+# Tries bash first; when bash could not give a verdict (not installed, or
+# it died while loading rc files) the failed child is reaped and the SAME
+# probe runs under sh. Only when both fail does the caller get 2.
+# ---------------------------------------------------------------------
+probe_run:
+        push    rbx
+        mov     rbx, rdi
+        mov     qword ptr [rip+probe_mode], 0
+        call    probe_start
+        cmp     eax, 2
+        jne     .Lprr_ret
+        call    probe_finish                        # reap the failed bash child
+        mov     rdi, rbx
+        mov     qword ptr [rip+probe_mode], 1
+        call    probe_start
+.Lprr_ret:
         pop     rbx
         ret
 
@@ -3186,44 +3297,17 @@ handle_line:
         mov     ebx, 1
         jmp     .Lhl_cls_done
 .Lhl_cmds:
-        mov     rdi, r14
-        lea     rsi, [rip+s_lkc]
-        call    streq
-        test    eax, eax
-        jz      .Lhl_c2
-        mov     ebx, 3
-        jmp     .Lhl_cls_done
-.Lhl_c2:
-        mov     rdi, r14
-        lea     rsi, [rip+s_lkset]
-        call    streq
-        test    eax, eax
-        jz      .Lhl_c2b
-        mov     ebx, 4
-        jmp     .Lhl_cls_done
-.Lhl_c2b:
-        mov     rdi, r14
-        lea     rsi, [rip+s_lks]
-        call    streq
-        test    eax, eax
-        jz      .Lhl_c2c
-        mov     ebx, 8
-        jmp     .Lhl_cls_done
-.Lhl_c2c:
-        mov     rdi, r14
-        lea     rsi, [rip+s_lksn]
-        call    streq
-        test    eax, eax
-        jz      .Lhl_c2d
-        mov     ebx, 9
-        jmp     .Lhl_cls_done
-.Lhl_c2d:
-        mov     rdi, r14
-        lea     rsi, [rip+s_lkso]
-        call    streq
-        test    eax, eax
+        lea     r8, [rip+kw_tab]                    # lkc / lkset / lks / lksn / lkso (r8 survives streq)
+.Lhl_kw:
+        mov     esi, [r8]
+        test    esi, esi
         jz      .Lhl_c3
-        mov     ebx, 10
+        mov     rdi, r14
+        call    streq
+        add     r8, 8
+        test    eax, eax
+        jz      .Lhl_kw
+        mov     ebx, [r8-4]
         jmp     .Lhl_cls_done
 .Lhl_c3:
         cmp     qword ptr [rip+cli_flag], 0
@@ -3358,7 +3442,7 @@ handle_line:
         cmp     qword ptr [rip+line_trunc], 0
         jne     .Lhl_mlog                           # truncated line: log only, never run
         mov     rdi, r14
-        call    probe_start                         # runs the line if its 1st word is a command
+        call    probe_run                           # runs the line if its 1st word is a command
         mov     ebx, eax
 .Lhl_mlog:
         lea     rdi, [rip+mode_key]
@@ -3380,7 +3464,7 @@ handle_line:
         cmp     qword ptr [rip+line_trunc], 0
         jne     .Lhl_trunclog
         mov     rdi, r14
-        call    probe_start                         # runs the line if its 1st word is a command
+        call    probe_run                           # runs the line if its 1st word is a command
         mov     ebx, eax
         mov     rdi, r14
         call    set_cmdctx                          # (does not touch ebx)
@@ -3479,7 +3563,10 @@ ban_out:
 
 # ---------------------------------------------------------------------
 # print_banner(): LK_BANNER (default on; "false"/"0"/"no"/"off" = off).
-# assets/banner.txt (embedded at build time) + three info lines.
+# assets/banner.txt (embedded at build time) + three info lines, all listed in
+# banner_tab (.rodata): {ptr, len (-1 = strlen), color column} (32-bit each). One loop prints
+# the table into the stdout buffer and ONE write() sends the whole banner.
+# banner.txt must end with a newline (it is printed as is, in one piece).
 # CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11  (rbx preserved)
 # ---------------------------------------------------------------------
 print_banner:
@@ -3487,70 +3574,39 @@ print_banner:
         mov     rbx, [rip+banner_ptr]
         test    rbx, rbx
         jz      .Lbn_on
+        lea     r8, [rip+s_off_false]               # off-words: false 0 no off
+        mov     r9d, 4
+.Lbn_w:
         mov     rdi, rbx
-        lea     rsi, [rip+s_off_false]
+        mov     rsi, r8
         call    streq
         test    eax, eax
         jnz     .Lbn_ret
-        mov     rdi, rbx
-        lea     rsi, [rip+s_off_zero]
-        call    streq
-        test    eax, eax
-        jnz     .Lbn_ret
-        mov     rdi, rbx
-        lea     rsi, [rip+s_off_no]
-        call    streq
-        test    eax, eax
-        jnz     .Lbn_ret
-        mov     rdi, rbx
-        lea     rsi, [rip+s_off_off]
-        call    streq
-        test    eax, eax
-        jnz     .Lbn_ret
+        mov     rdi, r8
+        call    strlen
+        lea     r8, [r8+rax+1]                      # next word (they are consecutive)
+        dec     r9d
+        jnz     .Lbn_w
 .Lbn_on:
-        mov     edx, banner_art_len
-        test    edx, edx
-        jz      .Lbn_info
-        lea     rsi, [rip+banner_art]
-        xor     ecx, ecx
-        call    ban_out
-        cmp     byte ptr [rip+banner_art+banner_art_len-1], 10
-        je      .Lbn_info
-        mov     edi, 10
-        call    out_ch
-.Lbn_info:
-        lea     rsi, [rip+s_ban1]
-        mov     edx, s_ban1_len
-        mov     ecx, 1
-        call    ban_out
-        lea     rsi, [rip+s_ban2]
-        mov     edx, s_ban2_len
-        mov     ecx, 2
-        call    ban_out
-        lea     rsi, [rip+s_ban3a]
-        mov     edx, s_ban3a_len
-        mov     ecx, 3
-        call    ban_out
         lea     rdi, [rip+tsbuf]
-        call    fmt_time
-        lea     rsi, [rip+tsbuf+8]                  # "Thhmmss"
-        mov     edx, 7
-        mov     ecx, 3
-        call    ban_out
-        lea     rsi, [rip+s_ban3b]
-        mov     edx, s_ban3b_len
-        mov     ecx, 3
-        call    ban_out
-        lea     rdi, [rip+confpath]
+        call    fmt_time                            # filled before the loop: "Hour Block"
+        lea     rbx, [rip+banner_tab]
+.Lbn_l:
+        mov     esi, [rbx]
+        test    esi, esi
+        jz      .Lbn_end
+        movsxd  rdx, dword ptr [rbx+4]
+        cmp     rdx, -1
+        jne     .Lbn_o
+        mov     rdi, rsi
         call    strlen
         mov     rdx, rax
-        lea     rsi, [rip+confpath]
-        mov     ecx, 3
+.Lbn_o:
+        mov     ecx, [rbx+8]
         call    ban_out
-        lea     rsi, [rip+s_ban3c]
-        mov     edx, s_ban3c_len
-        mov     ecx, 3
-        call    ban_out
+        add     rbx, 12
+        jmp     .Lbn_l
+.Lbn_end:
         call    out_flush
 .Lbn_ret:
         pop     rbx
