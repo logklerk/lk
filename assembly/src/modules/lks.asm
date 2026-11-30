@@ -1,15 +1,19 @@
 # =====================================================================
-#  LogKlerk lks module  v0.0.5                       (src/modules/lks.asm)
+#  LogKlerk lks module  v0.0.6                       (src/modules/lks.asm)
 #  Searches ALL log files (or one period) for rows that hold every filter.
 #
-#  Pulled into src/main.asm with   .include "modules/lks.asm"   (AFTER lkc.asm:
-#  it reuses lkc's list_dir, fileptrs, file_count and filebuf).
+#  Pulled into src/main.asm by the GENERATED src/modules.inc. It reuses lkc's
+#  list_dir, fileptrs, file_count and filebuf, so lkc.asm must be present (the
+#  `requires:` line below makes scripts/genmods.sh check that at build time).
+#
+# requires: lkc
 #
 #  Needs from main.asm / lkc.asm : out_cstr / out_bytes / out_ch / out_flush,
 #      print_row, strlen, streq, skip_ws, bcopy_z, fmt_time, tsbuf, pathbuf,
 #      pbuf2, dir_len, lks_cfg_limit (LK_SEARCH_LIMIT), s_noentries, m_nodir,
 #      list_dir, file_count, fileptrs, filebuf, FILEMAX, PATHMAX, ERR, SYS_*
 #  Provides : cmd_lks(rdi = argument cstr, esi = 0 parse direction | 1 newest | 2 oldest)
+#             (the entry in the module header; main passes esi = kind - 8)
 #
 #  Usage    lks newest|oldest [period] [filter ...]
 #           lksn  = lks newest          lkso = lks oldest
@@ -19,7 +23,8 @@
 #           YYYY         a year                    lkso 2026 vi /opt
 #           YYYYMM       a month                   lkso 202611 things
 #           YYYYMMDD     a day                     lksn 20261128 keywords
-#           YYYYMMDDThh[mm[ss]]  a day + hour...   lkso 20260415T03 vi
+#           YYYYMMDDhh[mm[ss]]   a day + hour...   lkso 2026041503 vi
+#           (v0.0.6: timestamps are 14 digits without 'T', so no 'T' here either)
 #
 #  filters  every filter must occur in the row (any column, case-insensitive)
 #           - unquoted words form ONE phrase:        lksn git add   -> "git add"
@@ -37,6 +42,7 @@
 #           the limit lksn and lkso looked identical.)
 # =====================================================================
 
+        LK_MODULE lks, "0.0.6", cmd_lks
         .equ LKS_MAXF,    16        # filters per search
         .equ LKS_FBUFSZ,  2048      # bytes for all (lower-cased) filters
 
@@ -44,7 +50,7 @@
 s_newest:       .asciz "newest"
 s_oldest:       .asciz "oldest"
 m_lks_usage:
-        .ascii "[!] lks <newest|oldest> [hh|YYYY|YYYYMM|YYYYMMDD|YYYYMMDDThh] [filter ...]   (lksn = newest, lkso = oldest)\n"
+        .ascii "[!] lks <newest|oldest> [hh|YYYY[MM[DD[hh[mm[ss]]]]]] [filter ...]   (lksn = newest, lkso = oldest)\n"
         .ascii "    filter: common words = one phrase;  \"a\" \"b\" = everything must match (maks 16)\n"
         .equ m_lks_usage_len, . - m_lks_usage
 m_lks_many: .ascii "[!] lks: too much / too long filter (maks 16, 2 KiB)\n"
@@ -180,13 +186,18 @@ lks_row_match:
         push    rbx
         push    r12
         mov     r12, rdi
-        cmp     byte ptr [rdi+15], ','              # YYYYMMDDThhmmss,lk,  => lk's own row
+        mov     eax, 14                             # YYYYMMDDhhmmss,lk,  => lk's own row
+        cmp     byte ptr [rdi+14], ','
+        je      .Lqm_tag
+        cmp     byte ptr [rdi+15], ','              # legacy v0.0.5 row: YYYYMMDDThhmmss,lk,
         jne     .Lqm_per
-        cmp     byte ptr [rdi+16], 'l'
+        mov     eax, 15
+.Lqm_tag:
+        cmp     byte ptr [rdi+rax+1], 'l'
         jne     .Lqm_per
-        cmp     byte ptr [rdi+17], 'k'
+        cmp     byte ptr [rdi+rax+2], 'k'
         jne     .Lqm_per
-        cmp     byte ptr [rdi+18], ','
+        cmp     byte ptr [rdi+rax+3], ','
         je      .Lqm_no
 .Lqm_per:
         mov     rcx, [rip+lks_pfxlen]
@@ -432,8 +443,8 @@ lks_add_filter:
 # ---------------------------------------------------------------------
 # lks_period(rsi=token, rdx=token length) -> eax 1 = it is a period (lks_pfx set) / 0 = a keyword
 # Accepts: 1-2 digits <= 23 (hour today), 4 digits YYYY, 6 YYYYMM, 8 YYYYMMDD,
-#          YYYYMMDDT with 0..6 more digits (9..15 chars).  Year must be 1970-2999,
-#          month 01-12, so numbers like 8080 stay ordinary keywords.
+#          10 YYYYMMDDhh, 12 YYYYMMDDhhmm, 14 YYYYMMDDhhmmss.  Year must be
+#          1970-2999, month 01-12, so numbers like 8080 stay ordinary keywords.
 # CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
 # ---------------------------------------------------------------------
 lks_period:
@@ -441,25 +452,16 @@ lks_period:
         mov     r10, rdx
         test    rdx, rdx
         jz      .Lqp_no
-        cmp     rdx, 15
+        cmp     rdx, 14
         ja      .Lqp_no
-        xor     ecx, ecx                    # all characters are digits (a 'T' only at index 8)
+        xor     ecx, ecx                    # all characters are digits
 .Lqp_ch:
         cmp     rcx, r10
         jae     .Lqp_len
         movzx   eax, byte ptr [r9+rcx]
-        cmp     al, 'T'
-        jne     .Lqp_dg
-        cmp     rcx, 8
-        jne     .Lqp_no
-        cmp     r10, 9
-        jb      .Lqp_no
-        jmp     .Lqp_nx
-.Lqp_dg:
         sub     eax, '0'
         cmp     eax, 9
         ja      .Lqp_no
-.Lqp_nx:
         inc     rcx
         jmp     .Lqp_ch
 .Lqp_len:
@@ -471,10 +473,12 @@ lks_period:
         je      .Lqp_date
         cmp     r10, 8
         je      .Lqp_date
-        cmp     r10, 9
-        jb      .Lqp_no
-        cmp     byte ptr [r9+8], 'T'        # 9..15 must be YYYYMMDDT...
-        jne     .Lqp_no
+        cmp     r10, 10
+        je      .Lqp_date
+        cmp     r10, 12
+        je      .Lqp_date
+        cmp     r10, 14
+        jne     .Lqp_no                     # 3,5,7,9,11,13 digits: an ordinary keyword
 .Lqp_date:
         movzx   eax, byte ptr [r9]          # year = 1970..2999
         sub     eax, '0'
@@ -535,17 +539,16 @@ lks_period:
         lea     rsi, [rip+tsbuf]
         mov     ecx, 8
         rep movsb                           # YYYYMMDD
-        mov     byte ptr [rdi], 'T'
         mov     eax, ebx
         xor     edx, edx
         mov     ecx, 10
         div     ecx                         # eax = tens, edx = units
         add     al, '0'
         add     dl, '0'
-        mov     [rdi+1], al
-        mov     [rdi+2], dl
-        mov     byte ptr [rdi+3], 0
-        mov     qword ptr [rip+lks_pfxlen], 11
+        mov     [rdi], al                   # YYYYMMDD + hh  (10 digits)
+        mov     [rdi+1], dl
+        mov     byte ptr [rdi+2], 0
+        mov     qword ptr [rip+lks_pfxlen], 10
         pop     rbx
         mov     eax, 1
         ret

@@ -1,28 +1,32 @@
 # =====================================================================
-#  LogKlerk lkc module  v0.0.5                       (src/modules/lkc.asm)
-#  Reads the CSV logs: date filter, asc/desc order, colored output.
+#  LogKlerk lkc module  v0.0.6                       (src/modules/lkc.asm)
+#  Reads the CSV logs: date filter, asc/desc order, colored output and (new in
+#  v0.0.6) a line number in front of every row.
 #
-#  Pulled into src/main.asm with   .include "modules/lkc.asm"
-#  (one assembly unit, so it shares main's helpers, macros and constants).
+#  Pulled into src/main.asm by the GENERATED src/modules.inc (one assembly
+#  unit, so it shares main's helpers, macros and constants; FILEMAX, LINEPTRS,
+#  DIRSZ and MAXFILES live in main.asm since v0.0.6).
 #
 #  Needs from main.asm : macro ERR, out_cstr / out_bytes / out_ch / out_flush,
 #      print_row, strlen, strcmp, streq, skip_ws, bcopy_z, fmt_time,
-#      pathbuf, pbuf2, tsbuf, dir_len, ext_ptr, s_header(_len), PATHMAX,
-#      SYS_* / O_* constants, EINTR_NEG
-#  Provides            : cmd_lkc(rdi = argument cstr)
+#      pathbuf, pbuf2, tsbuf, dir_len, ext_ptr, s_header(_len), s_dim, s_reset,
+#      color_on, cfg_lknum (LK_LKC_LINENUM), PATHMAX, SYS_* / O_* constants
+#  Provides            : cmd_lkc(rdi = argument cstr)   (entry in the module header)
 #
 #  Usage   lkc                      today's rows (current local day)
 #          lkc all                  every row of every file
 #          lkc 202611               a month   (YYYY, YYYYMM, YYYYMMDD,
-#          lkc 20261128T12            YYYYMMDDThh ... up to YYYYMMDDThhmmss)
+#          lkc 2026112812             YYYYMMDDhh ... up to YYYYMMDDhhmmss)
 #          lkc 20261101-20261128    a range (inclusive)
 #          lkc <filter> desc        newest file first
+#
+#  Line numbers (LK_LKC_LINENUM = "true" (default) | "false"):
+#          the number is the row's real line in its CSV file (line 1 = the
+#          header), right-aligned in 6 columns and faint when colors are on.
+#          It stays attached to the row in asc and desc order, so `sed -n Np`
+#          on the file finds the same row.
 # =====================================================================
-
-        .equ FILEMAX,   4194304     # 4 MiB per CSV file read by lkc
-        .equ LINEPTRS,  65536       # matching lines per file
-        .equ DIRSZ,     262144      # getdents64 buffer
-        .equ MAXFILES,  4096        # log files listed
+        LK_MODULE lkc, "0.0.6", cmd_lkc
 
         .section .rodata
 s_asc:          .asciz "asc"
@@ -31,7 +35,7 @@ s_all:          .asciz "all"
 s_lbl_file:     .asciz "[!] "
 s_noentries:    .asciz "[!] no entries\n"
 m_lkc_usage:
-        .ascii "[!] lkc [all|YYYY|YYYYMM|YYYYMMDD|YYYYMMDDThh|<dari>-<sampai>] [asc|desc]  (default: hari ini, waktu lokal)\n"
+        .ascii "[!] lkc [all|YYYY[MM[DD[hh[mm[ss]]]]]|<dari>-<sampai>] [asc|desc]  (default: hari ini, waktu lokal)\n"
         .equ m_lkc_usage_len, . - m_lkc_usage
 m_nodir:    .ascii "[!] lkc: folder log tidak bisa dibaca\n"
         .equ m_nodir_len, . - m_nodir
@@ -47,8 +51,9 @@ lkc_hilen:  .skip 8
 lkc_lo:     .skip 24                # filter lower bound (prefix compare)
 lkc_hi:     .skip 24                # filter upper bound (prefix compare)
 file_count: .skip 8
-# v0.0.5: filebuf, lineptrs, dirbuf and fileptrs live at the top of the .bss
-# in main.asm (largest buffers first, 64-byte aligned).
+lkc_numbuf: .skip 8                 # "  1234 " (6 columns + a space)
+# filebuf, lineptrs (row address | line number << 32), dirbuf and fileptrs live in main.asm (.bss group 3,
+# largest buffers last, 64-byte aligned).
 
         .text
 
@@ -105,7 +110,7 @@ row_match:
         xor     eax, eax
         ret
 
-# parse_spec(rdi=token) -> rax 0 ok / 1 bad.  "a" or "a-b", [0-9T], each side 1..15
+# parse_spec(rdi=token) -> rax 0 ok / 1 bad.  "a" or "a-b", digits only, each side 1..14
 # CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
 parse_spec:
         mov     r10, rdi
@@ -122,8 +127,6 @@ parse_spec:
         mov     r8, rcx
         jmp     .Lps_n
 .Lps_nd:
-        cmp     al, 'T'
-        je      .Lps_n
         cmp     al, '0'
         jb      .Lps_bad
         cmp     al, '9'
@@ -148,11 +151,11 @@ parse_spec:
 .Lps_have:
         test    r9, r9
         jz      .Lps_bad
-        cmp     r9, 15
+        cmp     r9, 14
         ja      .Lps_bad
         test    rdx, rdx
         jz      .Lps_bad
-        cmp     rdx, 15
+        cmp     rdx, 14
         ja      .Lps_bad
         mov     [rip+lkc_lolen], r9
         mov     [rip+lkc_hilen], rdx
@@ -291,6 +294,42 @@ list_dir:
         pop     rbx
         ret
 
+# lkc_out_lnum(edi=number): "  1234 " into the stdout buffer = the number right
+# aligned in 6 columns + one space; faint (ESC[2m) when colors are on.
+# CLOBBER: rax, rcx, rdx, rsi, rdi, r8, r9, r11
+lkc_out_lnum:
+        lea     r9, [rip+lkc_numbuf]
+        mov     dword ptr [r9], 0x20202020
+        mov     dword ptr [r9+4], 0x20202020
+        lea     r8, [r9+6]                  # one past the last digit column
+        mov     eax, edi
+        mov     ecx, 10
+.Lkn_d:
+        xor     edx, edx
+        div     ecx
+        add     dl, '0'
+        dec     r8
+        mov     [r8], dl
+        test    eax, eax
+        jz      .Lkn_o
+        cmp     r8, r9
+        ja      .Lkn_d
+.Lkn_o:
+        cmp     qword ptr [rip+color_on], 0
+        je      .Lkn_p
+        lea     rdi, [rip+s_dim]
+        call    out_cstr
+.Lkn_p:
+        lea     rsi, [rip+lkc_numbuf]
+        mov     edx, 7
+        call    out_bytes
+        cmp     qword ptr [rip+color_on], 0
+        je      .Lkn_r
+        lea     rdi, [rip+s_reset]
+        call    out_cstr
+.Lkn_r:
+        ret
+
 # lkc_one_file(rdi=file name): read, filter, print. Adds to lkc_total.
 lkc_one_file:
         push    rbx
@@ -344,9 +383,11 @@ lkc_one_file:
         lea     rbx, [rip+filebuf]
         lea     r13, [rbx+r12]
         xor     r14d, r14d
+        xor     r12d, r12d                  # r12 = line number of the row being scanned
 .Lof2_ln:
         cmp     rbx, r13
         jae     .Lof2_lnd
+        inc     r12                         # 1-based: the header is line 1
         mov     r15, rbx
 .Lof2_f:
         cmp     rbx, r13
@@ -375,8 +416,11 @@ lkc_one_file:
         jz      .Lof2_ln
         cmp     r14, LINEPTRS
         jae     .Lof2_ln
-        lea     rax, [rip+lineptrs]
-        mov     [rax+r14*8], r15
+        mov     rax, r12                    # lineptrs entry = row address (32 bit: static
+        shl     rax, 32                     # non-PIE image) | line number << 32, so no
+        or      rax, r15                    # second array (= no extra page touched)
+        lea     rcx, [rip+lineptrs]
+        mov     [rcx+r14*8], rax
         inc     r14
         jmp     .Lof2_ln
 .Lof2_lnd:
@@ -389,6 +433,11 @@ lkc_one_file:
         call    out_cstr
         mov     edi, 10
         call    out_ch
+        cmp     qword ptr [rip+cfg_lknum], 0
+        je      .Lof2_nh
+        mov     edi, 1                      # the header is line 1
+        call    lkc_out_lnum
+.Lof2_nh:
         lea     rsi, [rip+s_header]
         mov     edx, s_header_len
         call    out_bytes
@@ -404,10 +453,18 @@ lkc_one_file:
         sub     rax, r12
 .Lof2_pi:
         lea     rcx, [rip+lineptrs]
-        mov     rsi, [rcx+rax*8]
-        mov     rdi, rsi
+        mov     rbx, [rcx+rax*8]            # rbx = line number << 32 | row address
+        mov     rdi, rbx
+        shr     rdi, 32                     # edi = line number
+        mov     ebx, ebx                    # rbx = row address
+        cmp     qword ptr [rip+cfg_lknum], 0
+        je      .Lof2_nn
+        call    lkc_out_lnum
+.Lof2_nn:
+        mov     rdi, rbx
         call    strlen
         mov     rdx, rax
+        mov     rsi, rbx
         call    print_row
         inc     r12
         jmp     .Lof2_pr
