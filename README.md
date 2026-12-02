@@ -21,10 +21,10 @@ LogKlerk comes in three flavors:
 
 | | **Rust version** (main) | **Shell version** (alternative) | **Assembly version** (experimental) |
 |---|---|---|---|
-| Status | `experimental` · `v0.0.4` | Original implementation | `experimental` · `v0.1.0` · LOGK v3 binary format |
+| Status | `experimental` · `v0.0.4` | `experimental` · `v0.0.6` | `stable` · `v0.1.1` · LOGK v3 binary format |
 | Form | Single binary, `std` only, no crates; `cargo install logklerk` | POSIX `sh` functions, sourced into your shell | Standalone x86-64 Linux binary, no libc, pure syscalls |
 | Best for | Speed, interactive mode, analytics, everyday use | Minimal systems, strict POSIX shells, zero compilation | Ultra-small logs, zero dependencies, compact binary logging |
-| Jump to | [Rust version](#-rust-version-main) | [Shell version](#-shell-version-alternative) | [Assembly version](#-assembly-version-v010) |
+| Jump to | [Rust version](#-rust-version-main) | [Shell version](#-shell-version-alternative) | [Assembly version](#-assembly-version-v011) |
 
 ---
 
@@ -408,12 +408,13 @@ lkv 2026-04-10      # a specific date
 
 ---
 
-# ⚙️ Assembly Version (v0.1.0)
+# ⚙️ Assembly Version (v0.1.1)
 
-A standalone **x86-64 Linux** implementation written in GNU Assembler (`as`, Intel syntax) with **no `libc`** and pure Linux system calls (`clock_gettime`, `open`, `read`, `write`, `mmap`, `mkdir`, `ioctl`, `fork`, `execve`, `wait4`, `pipe2`, `exit`, ...). v0.1.0 introduces the **LOGK v3 binary format**: each session is written to its own compact `.logk` file, read back with `lkc` / `lks`. CSV and Markdown session files remain available as options.
+A standalone **x86-64 Linux** implementation written in GNU Assembler (`as`, Intel syntax) with **no `libc`** and pure Linux system calls (`clock_gettime`, `open`, `read`, `write`, `mmap`, `mkdir`, `ioctl`, `fork`, `execve`, `wait4`, `pipe2`, `exit`, ...). v0.1.0 introduces the **LOGK v3 binary format**: each session is written to its own compact `.logk` file, read back with `lkc` / `lks`. CSV and Markdown session files remain available as options. v0.1.1 adds a **Readline-style line editor** to interactive mode (cursor movement, editing keys and session history), still with zero dependencies.
 
 ## Features
 
+- **Interactive line editor** *(new in v0.1.1)*: Bash/Readline-style editing and history in interactive mode, using raw `termios` via `ioctl` (no libc, no dependencies). Active only when stdin and stdout are terminals; piped or scripted input keeps the plain reader. See [Line editor](#line-editor).
 - **LOGK v3 binary format** *(new in v0.1.0)*: a short record shrinks from about 48 bytes (v2) to about 14, with a 1-byte tag id, a 3-byte `HHMMSS`, varint lengths and 6-bit packed text. No seed, guards, padding or whitening. Details in [LOGK v3 format](#logk-v3-format).
 - **One log file per session** *(new in v0.1.0)*: every run of `lk` writes `<LK_DIR>/YYYYMMDDhhmmss.<ext>`. Files are created with `O_EXCL`; if the name exists (two runs in the same second) `_1`, `_2`, ... is tried, so an old log is never overwritten or appended to by another session.
 - **Three session formats** *(new in v0.1.0)*: `LK_DEFAULT_EXTENSION` is `logk` (default), `csv` or `md`. Any other value falls back to `logk`.
@@ -468,7 +469,7 @@ lk/assembly/
     │   ├── theme.inc       # colour names, ANSI codes, default colours
     │   └── ui.inc          # banner, prompts, help text, messages
     ├── core/               # logic
-    │   ├── util codec timefmt output session config tail exec lkset repl .asm
+    │   ├── util codec timefmt output session config tail exec lkset lineedit repl .asm
     │   └── format.inc strings.inc state.inc macros.inc
     ├── assets/
     │   └── banner.txt      # startup banner, embedded at build time
@@ -563,7 +564,7 @@ Both files are read together, so keys from `lk.conf` and `taxonomy.conf` are all
 In interactive mode on a terminal, LogKlerk prints `banner.txt` (embedded into the binary at build time) and info lines such as:
 
 ```text
-| LogKlerk (LK) Assembly Binary (.logk) v0.1.0 |
+| LogKlerk (LK) Assembly Binary (.logk) v0.1.1 |
 ```
 
 Turn it off with `LK_BANNER="false"` in `[settings]`. It is never printed for one-shot (`lk <text>`) or piped use.
@@ -601,6 +602,33 @@ Reserved words that cannot be used as taxonomy keys: `lk`, `lkc`, `lks`, `lksn`,
 > **Heads up:** in a taxonomy mode a line is run whenever its first word is a command. A note such as `cat videos are funny` would execute `cat`. Start the line with a word that is not a command, or leave the mode with `lk`.
 
 > **Aliases** from `~/.bashrc` are loaded through `bash -i`, which is only used when stdin is a TTY. In piped (non-TTY) use, commands and `~/.profile` still work but `~/.bashrc` aliases do not. One-shot CLI mode (`lk ls -la`) passes the arguments straight to `sh` and does not expand aliases.
+
+### Line editor
+
+In interactive mode on a terminal, the prompt supports Bash/Readline-style editing:
+
+| Key | Action |
+| --- | --- |
+| `↑` / `↓` (`Ctrl+P` / `Ctrl+N`) | Previous / next command from session history |
+| `←` / `→` (`Ctrl+B` / `Ctrl+F`) | Move cursor by one Unicode character |
+| `Ctrl+←` / `Ctrl+→`, `Alt+B` / `Alt+F` | Jump backward / forward by one word |
+| `Home` / `Ctrl+A` | Start of line |
+| `End` / `Ctrl+E` | End of line |
+| `Backspace` / `Delete` | Delete character before / at cursor |
+| `Ctrl+U` | Delete from cursor to start (or clear the line) |
+| `Ctrl+K` | Delete from cursor to end of line |
+| `Ctrl+W` / `Alt+Backspace` | Delete previous word |
+| `Ctrl+L` | Clear screen and redraw the header (banner if `LK_KEEP_BANNER`) |
+| `Ctrl+C` | Cancel the current input |
+| `Ctrl+D` | Exit when the line is empty (otherwise deletes at cursor) |
+
+Notes:
+
+- History holds the last 64 lines of the **current session**; blank lines and immediate repeats are not stored.
+- Raw terminal mode is active only while you type; it is restored before any command runs, so child programs behave normally.
+- Because the terminal's signal handling is off while typing, `Ctrl+C` cancels the input instead of killing `lk`, and `Ctrl+Z` is ignored. Use `exit`, `quit` or `Ctrl+D` to leave.
+- Repainting is single-row: a line longer than the terminal width is not repainted across rows.
+- If raw mode cannot be enabled, or input is piped, LogKlerk falls back to the plain line reader.
 
 ### Managing Modules with `lkloader`
 
@@ -749,6 +777,10 @@ A `.logk` file starts with a 64-byte header, followed by append-only records. Ev
 
 v1 and v2 `.logk` files (and `.bin`, `.csv`, `.md`) remain readable by `lkc` and `lks`; new sessions are always written in the format selected by `LK_DEFAULT_EXTENSION`.
 
+### Upgrading from v0.1.0
+
+v0.1.1 only adds the [line editor](#line-editor). Rebuild with `make`; log format, `lk.conf` and modules are unchanged and no config changes are needed.
+
 ### Upgrading from v0.0.6
 
 v0.1.0 also includes the changes of the former v0.0.7 to v0.0.9.
@@ -780,3 +812,4 @@ Config files, tags and commands are **not** shared across versions: re-create yo
 ## 📄 License
 
 This project is licensed under the MIT License. Feel free to fork, modify and improve!
+
