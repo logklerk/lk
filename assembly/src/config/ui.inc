@@ -3,7 +3,7 @@
 banner_art:
         .incbin "assets/banner.txt"
         .equ banner_art_len, . - banner_art
-s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.1.1 |\n"
+s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.1.2 |\n"
         .equ s_ban1_len, . - s_ban1
 s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget' |\n"
         .equ s_ban2_len, . - s_ban2
@@ -41,7 +41,7 @@ s_clr:          .ascii "\033[H\033[2J\033[3J"
         .equ s_clr_len, . - s_clr
 m_usage:
 s_verline:
-        .ascii "LogKlerk asm v0.1.1\n"
+        .ascii "LogKlerk asm v0.1.2\n"
         .equ s_verline_len, . - s_verline
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"

@@ -1,5 +1,5 @@
 # =====================================================================
-#  LogKlerk Assembly Binary (.logk)  v0.1.1
+#  LogKlerk Assembly Binary (.logk)  v0.1.2
 #  x86-64 Linux | GNU as (Intel syntax) | no libc, pure syscalls
 #
 #  Rarely edited (look & feel, defaults):        src/config/
