@@ -79,12 +79,19 @@ name_seq:   .skip 8        # collision counter for the session file name
 sess_mode:  .skip 8        # writer mode of the open session file: 0 logk 1 csv 2 md
 md_last_date:.skip 8       # last YYYYMMDD written to the .md session
 md_last_hh: .skip 8        # last hour (2 ASCII digits) written, 0 = none
+le_len:     .skip 8        # line editor: bytes in linebuf
+le_cur:     .skip 8        # line editor: cursor byte offset
+le_nav:     .skip 8        # line editor: history position (0 = live line)
+hist_cnt:   .skip 8        # line editor: total lines ever stored
         BSS col_ptr,    32
         BSS color_sgr,  32
         BSS ext_buf,    24
         BSS tsbuf,      32
         BSS pr_tsbuf,   24
         BSS termios,    64
+        BSS le_tio0,    64          # saved (cooked) termios
+        BSS le_tio1,    64          # raw termios
+        BSS le_tmp,     16
         BSS mode_key,   64
         BSS cmdctx,     64
         BSS curname,    128
@@ -118,6 +125,8 @@ md_last_hh: .skip 8        # last hour (2 ASCII digits) written, 0 = none
         BSS tzbuf,      TZMAX+16
         BSS tailbuf,    TAILWIN
         BSS fileptrs,   8*MAXFILES
+        BSS le_stash,   LINEMAX+1
+        BSS hist_buf,   HIST_MAX*(LINEMAX+1)
         BSS dirbuf,     DIRSZ, 64
         BSS outbuf,     OUTSZ, 64
 

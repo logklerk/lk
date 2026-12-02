@@ -30,6 +30,13 @@ getc:
         ret
 
 read_line:
+        cmp     qword ptr [rip+is_tty], 0
+        je      read_line_plain
+        cmp     qword ptr [rip+out_tty], 0
+        je      read_line_plain
+        jmp     read_line_edit              # falls back to plain if raw mode fails
+
+read_line_plain:
         push    rbx
         xor     ebx, ebx
         mov     qword ptr [rip+line_trunc], 0

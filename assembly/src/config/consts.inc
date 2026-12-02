@@ -48,6 +48,7 @@
         .equ CONFMAX,       16383
         .equ NEWMAX,        17408
         .equ INBUF_SZ,      4096
+        .equ HIST_MAX,      64              # line-editor history slots (power of 2)
         .equ OUTSZ,         65536
         .equ TAILWIN,       65536
         .equ TZMAX,         16384

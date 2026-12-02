@@ -3,7 +3,7 @@
 banner_art:
         .incbin "assets/banner.txt"
         .equ banner_art_len, . - banner_art
-s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.1.0 |\n"
+s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.1.1 |\n"
         .equ s_ban1_len, . - s_ban1
 s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget' |\n"
         .equ s_ban2_len, . - s_ban2
@@ -28,6 +28,9 @@ s_header:       .ascii "date,tags,context,activity\n"
 s_prompt:       .asciz "lk> "
 s_pm1:          .asciz "lk [["
 s_pm2:          .asciz "]] > "
+s_le_el:        .asciz "\033[K"
+s_le_csi:       .asciz "\033["
+s_le_cc:        .asciz "^C\n"
 s_pfx_new:      .asciz "[>] "
 s_pfx_old:      .asciz "    "
 s_loggedinto:   .asciz "[>] logged into "
@@ -38,7 +41,7 @@ s_clr:          .ascii "\033[H\033[2J\033[3J"
         .equ s_clr_len, . - s_clr
 m_usage:
 s_verline:
-        .ascii "LogKlerk asm v0.1.0\n"
+        .ascii "LogKlerk asm v0.1.1\n"
         .equ s_verline_len, . - s_verline
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"
