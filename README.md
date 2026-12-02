@@ -21,7 +21,7 @@ LogKlerk comes in three flavors:
 
 | | **Rust version** (main) | **Shell version** (alternative) | **Assembly version** (experimental) |
 |---|---|---|---|
-| Status | `experimental` · `v0.0.4` | `experimental` · `v0.0.6` | `stable` · `v0.1.1` · LOGK v3 binary format |
+| Status | `experimental` · `v0.0.4` | `experimental` · `v0.0.6` | `stable` · `v0.1.2` · LOGK v3 binary format |
 | Form | Single binary, `std` only, no crates; `cargo install logklerk` | POSIX `sh` functions, sourced into your shell | Standalone x86-64 Linux binary, no libc, pure syscalls |
 | Best for | Speed, interactive mode, analytics, everyday use | Minimal systems, strict POSIX shells, zero compilation | Ultra-small logs, zero dependencies, compact binary logging |
 | Jump to | [Rust version](#-rust-version-main) | [Shell version](#-shell-version-alternative) | [Assembly version](#-assembly-version-v011) |
