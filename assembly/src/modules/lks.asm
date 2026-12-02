@@ -1,65 +1,32 @@
 # =====================================================================
-#  LogKlerk lks module  v0.0.6                       (src/modules/lks.asm)
-#  Searches ALL log files (or one period) for rows that hold every filter.
+#  LogKlerk lks module  v0.1.0                       (src/modules/lks.asm)
+#  Searches ALL .logk / .bin / .csv log files via zero-copy mmap for rows
+#  matching period + all case-insensitive filters.
 #
-#  Pulled into src/main.asm by the GENERATED src/modules.inc. It reuses lkc's
-#  list_dir, fileptrs, file_count and filebuf, so lkc.asm must be present (the
-#  `requires:` line below makes scripts/genmods.sh check that at build time).
+#  requires: lkc
 #
-# requires: lkc
-#
-#  Needs from main.asm / lkc.asm : out_cstr / out_bytes / out_ch / out_flush,
-#      print_row, strlen, streq, skip_ws, bcopy_z, fmt_time, tsbuf, pathbuf,
-#      pbuf2, dir_len, lks_cfg_limit (LK_SEARCH_LIMIT), s_noentries, m_nodir,
-#      list_dir, file_count, fileptrs, filebuf, FILEMAX, PATHMAX, ERR, SYS_*
-#  Provides : cmd_lks(rdi = argument cstr, esi = 0 parse direction | 1 newest | 2 oldest)
-#             (the entry in the module header; main passes esi = kind - 8)
-#
-#  Usage    lks newest|oldest [period] [filter ...]
-#           lksn  = lks newest          lkso = lks oldest
-#
-#  period (optional, FIRST argument):
-#           1-2 digits   hour of TODAY (0-23)      lksn 15 git add
-#           YYYY         a year                    lkso 2026 vi /opt
-#           YYYYMM       a month                   lkso 202611 things
-#           YYYYMMDD     a day                     lksn 20261128 keywords
-#           YYYYMMDDhh[mm[ss]]   a day + hour...   lkso 2026041503 vi
-#           (v0.0.6: timestamps are 14 digits without 'T', so no 'T' here either)
-#
-#  filters  every filter must occur in the row (any column, case-insensitive)
-#           - unquoted words form ONE phrase:        lksn git add   -> "git add"
-#           - each "quoted" or 'quoted' string is its own filter:
-#                                                    lksn "vi" ".md"
-#           - both can be mixed (max 16 filters, 2 KiB in total)
-#
-#  output   (v0.0.5) lksn prints the NEWEST row first and goes back in time
-#           (descending); lkso prints the OLDEST row first and goes forward
-#           (ascending). LK_SEARCH_LIMIT (default 100, 0 = no limit) caps the
-#           rows shown: the first N rows of that order. Rows of lk's own
-#           commands (tags "lk": lkc / lks / exit / mode switches) are never
-#           matched, so a search does not find itself.
-#           (v0.0.4 printed both oldest -> newest, so with fewer matches than
-#           the limit lksn and lkso looked identical.)
+#  Provides: cmd_lks(rdi = writable argument cstr, esi = 0 parse | 1 newest | 2 oldest)
 # =====================================================================
+        LK_MODULE lks, "0.0.9", cmd_lks
 
-        LK_MODULE lks, "0.0.6", cmd_lks
-        .equ LKS_MAXF,    16        # filters per search
-        .equ LKS_FBUFSZ,  2048      # bytes for all (lower-cased) filters
+        .equ LKS_MAXF,    16
+        .equ LKS_FBUFSZ,  2048
 
         .section .rodata
 s_newest:       .asciz "newest"
 s_oldest:       .asciz "oldest"
 m_lks_usage:
-        .ascii "[!] lks <newest|oldest> [hh|YYYY[MM[DD[hh[mm[ss]]]]]] [filter ...]   (lksn = newest, lkso = oldest)\n"
-        .ascii "    filter: common words = one phrase;  \"a\" \"b\" = everything must match (maks 16)\n"
+        .ascii "[!] lks <newest|oldest> [hh|YYYY[MM[DD[hh[mm[ss]]]]]] [filter ...] [-csv|-tsv|-md]   (lksn = newest, lkso = oldest)\n"
+        .ascii "    filter: unquoted words = one phrase; \"a\" \"b\" = all must match (max 16)\n"
         .equ m_lks_usage_len, . - m_lks_usage
-m_lks_many: .ascii "[!] lks: too much / too long filter (maks 16, 2 KiB)\n"
+m_lks_many:
+        .ascii "[!] lks: too many / too long filters (max 16, 2 KiB)\n"
         .equ m_lks_many_len, . - m_lks_many
-m_lks_nodir:.ascii "[!] lks: unable to read the log folder\n"
+m_lks_nodir:
+        .ascii "[!] lks: unable to read the log folder\n"
         .equ m_lks_nodir_len, . - m_lks_nodir
 s_lks_pre:      .asciz "[!] lks "
-s_lks_last:     .asciz ": top "
-s_lks_first:    .asciz ": top "
+s_lks_top:      .asciz ": top "
 s_lks_colon:    .asciz ": "
 s_lks_of:       .asciz " of "
 s_lks_match:    .asciz " matches\n"
@@ -68,300 +35,25 @@ s_lks_match1:   .asciz " match\n"
         .section .bss
         .balign 8
 lks_dir:        .skip 8             # 1 = newest, 2 = oldest
-lks_nf:         .skip 8             # number of filters
-lks_fused:      .skip 8             # bytes used in lks_fbuf
-lks_pfxlen:     .skip 8             # period prefix length (0 = none)
-lks_pfx:        .skip 24            # period prefix compared with the start of a row
-lks_seen:       .skip 8             # matching rows counted so far
-lks_printed:    .skip 8             # rows printed so far
-lks_rev:        .skip 8             # 1 = print pass walks newest -> oldest
-lks_total:      .skip 8             # matches found by the counting pass
-lks_fptr:       .skip 8*LKS_MAXF    # filter pointers (inside lks_fbuf)
-lks_flen:       .skip 8*LKS_MAXF    # filter lengths
+lks_fmt:        .skip 8             # FMT_CSV | FMT_TSV | FMT_MD
+lks_nf:         .skip 8
+lks_fused:      .skip 8
+lks_pfxlen:     .skip 8
+lks_pfx:        .skip 24
+lks_seen:       .skip 8
+lks_printed:    .skip 8
+lks_rev:        .skip 8
+lks_total:      .skip 8
+lks_fptr:       .skip 8*LKS_MAXF
+lks_flen:       .skip 8*LKS_MAXF
 lks_fbuf:       .skip LKS_FBUFSZ
-lks_num:        .skip 24            # scratch for number formatting
+lks_num:        .skip 24
 
         .text
 
-# ---------------------------------------------------------------------
-# lks_load(rdi=file name) -> rax = bytes read (filebuf is NUL-terminated) / -1
-# CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
-# ---------------------------------------------------------------------
-lks_load:
-        push    rbx
-        push    r12
-        mov     r12, rdi
-        lea     rdi, [rip+pbuf2]
-        lea     rsi, [rip+pathbuf]
-        mov     rcx, [rip+dir_len]
-        rep movsb
-        mov     rsi, r12
-        lea     rdx, [rip+pbuf2+PATHMAX-1]
-        call    bcopy_z
-        test    rax, rax
-        jz      .Lql_fail
-        mov     byte ptr [rax], 0
-        mov     eax, SYS_open
-        lea     rdi, [rip+pbuf2]
-        mov     esi, O_RDONLY|O_CLOEXEC|O_NOFOLLOW
-        xor     edx, edx
-        syscall
-        test    rax, rax
-        js      .Lql_fail
-        mov     rbx, rax
-        xor     r12d, r12d
-.Lql_rd:
-        mov     rdx, FILEMAX
-        sub     rdx, r12
-        jz      .Lql_done
-        lea     rsi, [rip+filebuf]
-        add     rsi, r12
-        xor     eax, eax
-        mov     rdi, rbx
-        syscall
-        cmp     rax, EINTR_NEG
-        je      .Lql_rd
-        test    rax, rax
-        jle     .Lql_done
-        add     r12, rax
-        cmp     rax, rdx                    # short read of a regular file = EOF
-        jae     .Lql_rd
-        jmp     .Lql_done
-.Lql_done:
-        mov     eax, SYS_close
-        mov     rdi, rbx
-        syscall
-        lea     rax, [rip+filebuf]
-        mov     byte ptr [rax+r12], 0
-        mov     rax, r12
-        jmp     .Lql_out
-.Lql_fail:
-        mov     rax, -1
-.Lql_out:
-        pop     r12
-        pop     rbx
-        ret
-
-# ---------------------------------------------------------------------
-# lks_contains(rdi=haystack cstr, rsi=needle (already lower case), rdx=needle len)
-#   -> eax 1 found / 0.  Case-insensitive (ASCII).  CLOBBER: rax, rcx, rdi, r8
-# ---------------------------------------------------------------------
-lks_contains:
-.Lqn_start:
-        cmp     byte ptr [rdi], 0
-        je      .Lqn_no
-        xor     ecx, ecx
-.Lqn_cmp:
-        cmp     rcx, rdx
-        jae     .Lqn_yes
-        mov     al, [rdi+rcx]
-        test    al, al
-        jz      .Lqn_no                     # haystack ended: no later start can match
-        cmp     al, 'A'
-        jb      .Lqn_lc
-        cmp     al, 'Z'
-        ja      .Lqn_lc
-        add     al, 32
-.Lqn_lc:
-        cmp     al, [rsi+rcx]
-        jne     .Lqn_adv
-        inc     rcx
-        jmp     .Lqn_cmp
-.Lqn_adv:
-        inc     rdi
-        jmp     .Lqn_start
-.Lqn_yes:
-        mov     eax, 1
-        ret
-.Lqn_no:
-        xor     eax, eax
-        ret
-
-# ---------------------------------------------------------------------
-# lks_row_match(rdi=row cstr) -> eax 1/0
-#   not an "lk" meta row, period prefix equal, and every filter contained.
-# CLOBBER: rax, rcx, rdx, rsi, rdi, r8, r9
-# ---------------------------------------------------------------------
-lks_row_match:
-        push    rbx
-        push    r12
-        mov     r12, rdi
-        mov     eax, 14                             # YYYYMMDDhhmmss,lk,  => lk's own row
-        cmp     byte ptr [rdi+14], ','
-        je      .Lqm_tag
-        cmp     byte ptr [rdi+15], ','              # legacy v0.0.5 row: YYYYMMDDThhmmss,lk,
-        jne     .Lqm_per
-        mov     eax, 15
-.Lqm_tag:
-        cmp     byte ptr [rdi+rax+1], 'l'
-        jne     .Lqm_per
-        cmp     byte ptr [rdi+rax+2], 'k'
-        jne     .Lqm_per
-        cmp     byte ptr [rdi+rax+3], ','
-        je      .Lqm_no
-.Lqm_per:
-        mov     rcx, [rip+lks_pfxlen]
-        test    rcx, rcx
-        jz      .Lqm_flt
-        mov     rsi, r12
-        lea     rdi, [rip+lks_pfx]
-        repe cmpsb
-        jne     .Lqm_no
-.Lqm_flt:
-        xor     ebx, ebx
-.Lqm_loop:
-        cmp     rbx, [rip+lks_nf]
-        jae     .Lqm_yes
-        mov     rdi, r12
-        lea     rax, [rip+lks_fptr]
-        mov     rsi, [rax+rbx*8]
-        lea     rax, [rip+lks_flen]
-        mov     rdx, [rax+rbx*8]
-        call    lks_contains
-        test    eax, eax
-        jz      .Lqm_no
-        inc     rbx
-        jmp     .Lqm_loop
-.Lqm_yes:
-        mov     eax, 1
-        jmp     .Lqm_out
-.Lqm_no:
-        xor     eax, eax
-.Lqm_out:
-        pop     r12
-        pop     rbx
-        ret
-
-# ---------------------------------------------------------------------
-# lks_scan(edi = 0 count only / 1 count + print)
-# Count pass: files oldest -> newest, rows top -> bottom. Print pass: when
-# lks_dir = 1 (newest) the files AND the rows inside each file are walked
-# backwards, so the newest match comes out first; otherwise forwards. The
-# print pass stops as soon as LK_SEARCH_LIMIT rows were printed.
-# CLOBBER: everything caller-saved (rbx, rbp, r12-r15 preserved)
-# ---------------------------------------------------------------------
-lks_scan:
-        push    rbx
-        push    rbp
-        push    r12
-        push    r13
-        push    r14
-        push    r15
-        mov     r15d, edi
-        mov     qword ptr [rip+lks_seen], 0
-        mov     qword ptr [rip+lks_printed], 0
-        xor     eax, eax                    # lks_rev = print pass AND newest
-        test    r15d, r15d
-        jz      .Lqs_setrev
-        cmp     qword ptr [rip+lks_dir], 1
-        jne     .Lqs_setrev
-        mov     eax, 1
-.Lqs_setrev:
-        mov     [rip+lks_rev], rax
-        xor     r12d, r12d
-        mov     r13, [rip+file_count]
-.Lqs_file:
-        cmp     r12, r13
-        jae     .Lqs_ret
-        mov     rax, r12                    # file index (reversed when walking back)
-        cmp     qword ptr [rip+lks_rev], 0
-        je      .Lqs_idx
-        mov     rax, r13
-        dec     rax
-        sub     rax, r12
-.Lqs_idx:
-        lea     rcx, [rip+fileptrs]
-        mov     rdi, [rcx+rax*8]
-        inc     r12
-        call    lks_load
-        test    rax, rax
-        jle     .Lqs_file
-        lea     r14, [rip+filebuf]
-        lea     rbx, [r14+rax]              # rbx = end of the data
-        cmp     qword ptr [rip+lks_rev], 0
-        jne     .Lqs_rln
-        mov     rbx, r14                    # forward: rbx = cursor, r14 = end
-        lea     r14, [rbx+rax]
-.Lqs_ln:
-        cmp     rbx, r14
-        jae     .Lqs_file
-        mov     rbp, rbx                    # start of this line
-.Lqs_f:
-        cmp     rbx, r14
-        jae     .Lqs_e
-        cmp     byte ptr [rbx], 10
-        je      .Lqs_e
-        inc     rbx
-        jmp     .Lqs_f
-.Lqs_e:
-        mov     byte ptr [rbx], 0
-        mov     r9, rbx
-        inc     rbx
-        jmp     .Lqs_row
-.Lqs_rln:                                   # backwards: rbx = end of the line, r14 = start of data
-        cmp     rbx, r14
-        jbe     .Lqs_file
-        mov     byte ptr [rbx], 0
-        mov     r9, rbx
-        mov     rbp, rbx
-.Lqs_rb:
-        cmp     rbp, r14
-        jbe     .Lqs_rbd
-        cmp     byte ptr [rbp-1], 10
-        je      .Lqs_rbd
-        dec     rbp
-        jmp     .Lqs_rb
-.Lqs_rbd:
-        mov     rbx, r14                    # next line ends at the '\n' before this one
-        cmp     rbp, r14
-        jbe     .Lqs_row
-        lea     rbx, [rbp-1]
-.Lqs_row:
-        cmp     r9, rbp
-        jbe     .Lqs_next                   # empty line
-        cmp     byte ptr [r9-1], 13
-        jne     .Lqs_cr
-        mov     byte ptr [r9-1], 0
-.Lqs_cr:
-        movzx   eax, byte ptr [rbp]         # rows start with a digit (skips the header)
-        sub     eax, '0'
-        cmp     eax, 9
-        ja      .Lqs_next
-        mov     rdi, rbp
-        call    lks_row_match
-        test    eax, eax
-        jz      .Lqs_next
-        inc     qword ptr [rip+lks_seen]
-        test    r15d, r15d
-        jz      .Lqs_next
-        mov     rdi, rbp
-        call    strlen
-        mov     rdx, rax
-        mov     rsi, rbp
-        call    print_row
-        inc     qword ptr [rip+lks_printed]
-        mov     rcx, [rip+lks_cfg_limit]
-        test    rcx, rcx
-        jz      .Lqs_next
-        cmp     [rip+lks_printed], rcx
-        jae     .Lqs_ret                    # limit reached: stop scanning
-.Lqs_next:
-        cmp     qword ptr [rip+lks_rev], 0
-        jne     .Lqs_rln
-        jmp     .Lqs_ln
-.Lqs_ret:
-        pop     r15
-        pop     r14
-        pop     r13
-        pop     r12
-        pop     rbp
-        pop     rbx
-        ret
-
-# lks_utoa(rdi=dst, rax=value) -> rdi = dst after the digits (no padding, no NUL)
-# CLOBBER: rax, rcx, rdx, rsi, rdi, r8
+# lks_utoa(rdi=dst, rax=val) -> rdi = dst after digits
 lks_utoa:
-        lea     r8, [rip+lks_num+23]        # fill backwards
+        lea     r8, [rip+lks_num+23]
         mov     ecx, 10
 .Lqu_l:
         xor     edx, edx
@@ -385,7 +77,6 @@ lks_utoa:
 .Lqu_d:
         ret
 
-# lks_out_num(rax=value): append the decimal number to the stdout buffer
 lks_out_num:
         lea     rdi, [rip+pbuf2]
         call    lks_utoa
@@ -395,13 +86,305 @@ lks_out_num:
         jmp     out_bytes
 
 # ---------------------------------------------------------------------
-# lks_add_filter(rsi=start, rdx=end (exclusive)) -> rax 0 ok / 1 too many (empty = ok)
-# Stores a lower-cased NUL-terminated copy in lks_fbuf.
-# CLOBBER: rax, rcx, rdx, rsi, rdi, r8
+# lks_contains_len(rdi=haystack_ptr, rcx=haystack_len, rsi=lower_needle, rdx=needle_len)
+#   -> eax = 1 found / 0 not found. Case-insensitive ASCII on raw slice (no NUL needed).
+# CLOBBER: rax, rcx, rdx, rdi, r8, r9
+# ---------------------------------------------------------------------
+lks_contains_len:
+        test    rdx, rdx
+        jz      .Lqcl_yes
+        test    rdi, rdi
+        jz      .Lqcl_no
+        cmp     rcx, rdx
+        jb      .Lqcl_no
+        mov     r8, rcx
+        sub     r8, rdx
+        inc     r8                          # max start positions
+.Lqcl_start:
+        xor     ecx, ecx
+.Lqcl_cmp:
+        cmp     rcx, rdx
+        jae     .Lqcl_yes
+        mov     al, [rdi+rcx]
+        cmp     al, 'A'
+        jb      .Lqcl_lc
+        cmp     al, 'Z'
+        ja      .Lqcl_lc
+        add     al, 32
+.Lqcl_lc:
+        cmp     al, [rsi+rcx]
+        jne     .Lqcl_next
+        inc     rcx
+        jmp     .Lqcl_cmp
+.Lqcl_next:
+        inc     rdi
+        dec     r8
+        jnz     .Lqcl_start
+.Lqcl_no:
+        xor     eax, eax
+        ret
+.Lqcl_yes:
+        mov     eax, 1
+        ret
+
+# ---------------------------------------------------------------------
+# lks_entry_match(rdi=*MEM_REC) -> eax = 1 match / 0 no
+# ---------------------------------------------------------------------
+lks_entry_match:
+        push    rbx
+        push    r12
+        mov     r12, rdi
+
+        # 1. Exclude tag == "lk"
+        cmp     dword ptr [r12+MR_TAG_LEN], 2
+        jne     .Lem_ts
+        mov     rax, [r12+MR_TAG_PTR]
+        test    rax, rax
+        jz      .Lem_ts
+        cmp     word ptr [rax], 0x6b6c      # "lk"
+        je      .Lem_no
+
+.Lem_ts:
+        mov     rax, [r12+MR_TS_KEY]
+        lea     rdi, [rip+row_tsbuf]
+        call    key_to_ts14
+
+        mov     rcx, [rip+lks_pfxlen]
+        test    rcx, rcx
+        jz      .Lem_flt_init
+        lea     rsi, [rip+row_tsbuf]
+        lea     rdi, [rip+lks_pfx]
+        repe cmpsb
+        jne     .Lem_no
+
+.Lem_flt_init:
+        xor     ebx, ebx
+.Lem_flt_lp:
+        cmp     rbx, [rip+lks_nf]
+        jae     .Lem_yes
+        lea     rax, [rip+lks_fptr]
+        mov     rsi, [rax+rbx*8]
+        lea     rax, [rip+lks_flen]
+        mov     rdx, [rax+rbx*8]
+
+        # Check timestamp (14B)
+        lea     rdi, [rip+row_tsbuf]
+        mov     ecx, 14
+        call    lks_contains_len
+        test    eax, eax
+        jnz     .Lem_fnxt
+
+        # Check tag
+        mov     rdi, [r12+MR_TAG_PTR]
+        mov     ecx, [r12+MR_TAG_LEN]
+        lea     rax, [rip+lks_fptr]
+        mov     rsi, [rax+rbx*8]
+        lea     rax, [rip+lks_flen]
+        mov     rdx, [rax+rbx*8]
+        call    lks_contains_len
+        test    eax, eax
+        jnz     .Lem_fnxt
+
+        # Check context
+        mov     rdi, [r12+MR_CTX_PTR]
+        mov     ecx, [r12+MR_CTX_LEN]
+        lea     rax, [rip+lks_fptr]
+        mov     rsi, [rax+rbx*8]
+        lea     rax, [rip+lks_flen]
+        mov     rdx, [rax+rbx*8]
+        call    lks_contains_len
+        test    eax, eax
+        jnz     .Lem_fnxt
+
+        # Check activity
+        mov     rdi, [r12+MR_ACT_PTR]
+        mov     ecx, [r12+MR_ACT_LEN]
+        lea     rax, [rip+lks_fptr]
+        mov     rsi, [rax+rbx*8]
+        lea     rax, [rip+lks_flen]
+        mov     rdx, [rax+rbx*8]
+        call    lks_contains_len
+        test    eax, eax
+        jz      .Lem_no
+
+.Lem_fnxt:
+        inc     rbx
+        jmp     .Lem_flt_lp
+
+.Lem_yes:
+        mov     eax, 1
+        pop     r12
+        pop     rbx
+        ret
+.Lem_no:
+        xor     eax, eax
+        pop     r12
+        pop     rbx
+        ret
+
+# lks_print_matched_rec(rdi=*MEM_REC)
+lks_print_matched_rec:
+        mov     rax, [rip+lks_fmt]
+        cmp     rax, FMT_TSV
+        je      .Lpmr_tsv
+        cmp     rax, FMT_MD
+        je      .Lpmr_md
+        jmp     print_rec_csv
+.Lpmr_tsv:
+        jmp     print_rec_tsv
+.Lpmr_md:
+        mov     esi, 1                      # include YYYY-MM-DD HH:MM:SS
+        jmp     print_rec_md_line
+
+# ---------------------------------------------------------------------
+# lks_load_file(rdi=filename) -> rax=map_ptr (0 on error), rdx=map_len
+# ---------------------------------------------------------------------
+lks_load_file:
+        push    r12
+        mov     r12, rdi
+        lea     rdi, [rip+pbuf2]
+        lea     rsi, [rip+pathbuf]
+        mov     rcx, [rip+dir_len]
+        rep movsb
+        mov     rsi, r12
+        lea     rdx, [rip+pbuf2+PATHMAX-1]
+        call    bcopy_z
+        test    rax, rax
+        jz      .Lllf_err
+        mov     byte ptr [rax], 0
+        lea     rdi, [rip+pbuf2]
+        call    map_file_priv
+        test    rax, rax
+        jz      .Lllf_err
+        push    rax
+        push    rdx
+        mov     rdi, rax
+        mov     rsi, rdx
+        call    decode_mapped_file
+        test    eax, eax
+        jnz     .Lllf_unmap_err
+        pop     rdx
+        pop     rax
+        pop     r12
+        ret
+.Lllf_unmap_err:
+        pop     rsi
+        pop     rdi
+        call    unmap_file
+.Lllf_err:
+        xor     eax, eax
+        xor     edx, edx
+        pop     r12
+        ret
+
+# ---------------------------------------------------------------------
+# lks_scan(edi = 0 count pass | 1 print pass)
+# ---------------------------------------------------------------------
+lks_scan:
+        push    rbx
+        push    rbp
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        mov     r15d, edi
+        mov     qword ptr [rip+lks_seen], 0
+        mov     qword ptr [rip+lks_printed], 0
+        xor     eax, eax
+        test    r15d, r15d
+        jz      .Lqs_setrev
+        cmp     qword ptr [rip+lks_dir], 1
+        jne     .Lqs_setrev
+        mov     eax, 1
+.Lqs_setrev:
+        mov     [rip+lks_rev], rax
+        xor     r12d, r12d
+        mov     r13, [rip+file_count]
+
+.Lqs_file:
+        cmp     r12, r13
+        jae     .Lqs_ret
+        mov     rax, r12
+        cmp     qword ptr [rip+lks_rev], 0
+        je      .Lqs_idx
+        mov     rax, r13
+        dec     rax
+        sub     rax, r12
+.Lqs_idx:
+        lea     rcx, [rip+fileptrs]
+        mov     rdi, [rcx+rax*8]
+        inc     r12
+        call    lks_load_file
+        test    rax, rax
+        jz      .Lqs_file
+        push    rax                         # map_ptr
+        push    rdx                         # map_len
+
+        mov     r14, [rip+rec_count]
+        test    r14, r14
+        jz      .Lqs_unmap
+        xor     ebx, ebx
+.Lqs_ent:
+        cmp     rbx, r14
+        jae     .Lqs_unmap
+        mov     rax, rbx
+        cmp     qword ptr [rip+lks_rev], 0
+        je      .Lqs_eidx
+        mov     rax, r14
+        dec     rax
+        sub     rax, rbx
+.Lqs_eidx:
+        shl     rax, 6
+        mov     rbp, [rip+rec_arena_ptr]
+        add     rbp, rax
+        mov     rdi, rbp
+        call    lks_entry_match
+        test    eax, eax
+        jz      .Lqs_enxt
+
+        inc     qword ptr [rip+lks_seen]
+        test    r15d, r15d
+        jz      .Lqs_enxt
+        mov     rdi, rbp
+        call    lks_print_matched_rec
+        inc     qword ptr [rip+lks_printed]
+        mov     rcx, [rip+lks_cfg_limit]
+        test    rcx, rcx
+        jz      .Lqs_enxt
+        cmp     [rip+lks_printed], rcx
+        jae     .Lqs_stop_unmap
+
+.Lqs_enxt:
+        inc     rbx
+        jmp     .Lqs_ent
+
+.Lqs_stop_unmap:
+        pop     rsi
+        pop     rdi
+        call    unmap_file
+        jmp     .Lqs_ret
+
+.Lqs_unmap:
+        pop     rsi
+        pop     rdi
+        call    unmap_file
+        jmp     .Lqs_file
+
+.Lqs_ret:
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rbp
+        pop     rbx
+        ret
+
+# ---------------------------------------------------------------------
+# Filter & Period Parsing
 # ---------------------------------------------------------------------
 lks_add_filter:
         sub     rdx, rsi
-        jbe     .Lqf_ok                     # empty filter: ignore
+        jbe     .Lqf_ok
         mov     rax, [rip+lks_nf]
         cmp     rax, LKS_MAXF
         jae     .Lqf_bad
@@ -440,13 +423,6 @@ lks_add_filter:
         mov     eax, 1
         ret
 
-# ---------------------------------------------------------------------
-# lks_period(rsi=token, rdx=token length) -> eax 1 = it is a period (lks_pfx set) / 0 = a keyword
-# Accepts: 1-2 digits <= 23 (hour today), 4 digits YYYY, 6 YYYYMM, 8 YYYYMMDD,
-#          10 YYYYMMDDhh, 12 YYYYMMDDhhmm, 14 YYYYMMDDhhmmss.  Year must be
-#          1970-2999, month 01-12, so numbers like 8080 stay ordinary keywords.
-# CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
-# ---------------------------------------------------------------------
 lks_period:
         mov     r9, rsi
         mov     r10, rdx
@@ -454,7 +430,7 @@ lks_period:
         jz      .Lqp_no
         cmp     rdx, 14
         ja      .Lqp_no
-        xor     ecx, ecx                    # all characters are digits
+        xor     ecx, ecx
 .Lqp_ch:
         cmp     rcx, r10
         jae     .Lqp_len
@@ -478,9 +454,9 @@ lks_period:
         cmp     r10, 12
         je      .Lqp_date
         cmp     r10, 14
-        jne     .Lqp_no                     # 3,5,7,9,11,13 digits: an ordinary keyword
+        jne     .Lqp_no
 .Lqp_date:
-        movzx   eax, byte ptr [r9]          # year = 1970..2999
+        movzx   eax, byte ptr [r9]
         sub     eax, '0'
         imul    eax, eax, 10
         movzx   ecx, byte ptr [r9+1]
@@ -500,7 +476,7 @@ lks_period:
         ja      .Lqp_no
         cmp     r10, 6
         jb      .Lqp_set
-        movzx   eax, byte ptr [r9+4]        # month = 01..12
+        movzx   eax, byte ptr [r9+4]
         sub     eax, '0'
         imul    eax, eax, 10
         movzx   ecx, byte ptr [r9+5]
@@ -519,7 +495,7 @@ lks_period:
         mov     byte ptr [rdi], 0
         mov     eax, 1
         ret
-.Lqp_hour:                                  # 1-2 digits => hour of today
+.Lqp_hour:
         movzx   eax, byte ptr [r9]
         sub     eax, '0'
         cmp     r10, 2
@@ -532,22 +508,16 @@ lks_period:
         cmp     eax, 23
         ja      .Lqp_no
         push    rbx
-        mov     ebx, eax                    # the hour (fmt_time clobbers r8-r11)
+        mov     ebx, eax
         lea     rdi, [rip+tsbuf]
-        call    fmt_time                    # today's local date
+        call    fmt_time
         lea     rdi, [rip+lks_pfx]
         lea     rsi, [rip+tsbuf]
         mov     ecx, 8
-        rep movsb                           # YYYYMMDD
+        rep movsb
         mov     eax, ebx
-        xor     edx, edx
-        mov     ecx, 10
-        div     ecx                         # eax = tens, edx = units
-        add     al, '0'
-        add     dl, '0'
-        mov     [rdi], al                   # YYYYMMDD + hh  (10 digits)
-        mov     [rdi+1], dl
-        mov     byte ptr [rdi+2], 0
+        call    write_2d_digits
+        mov     byte ptr [rdi], 0
         mov     qword ptr [rip+lks_pfxlen], 10
         pop     rbx
         mov     eax, 1
@@ -557,7 +527,7 @@ lks_period:
         ret
 
 # ---------------------------------------------------------------------
-# cmd_lks(rdi=argument cstr, esi=0 parse direction | 1 newest | 2 oldest)
+# cmd_lks(rdi=writable argument cstr, esi=0 parse | 1 newest | 2 oldest)
 # ---------------------------------------------------------------------
 cmd_lks:
         push    rbx
@@ -570,12 +540,14 @@ cmd_lks:
         mov     qword ptr [rip+lks_nf], 0
         mov     qword ptr [rip+lks_fused], 0
         mov     qword ptr [rip+lks_pfxlen], 0
+        mov     qword ptr [rip+lks_fmt], FMT_CSV
+
         mov     rdi, rbx
         call    skip_ws
         mov     rbx, rdi
         test    r13d, r13d
         jnz     .Lqc_dirset
-        mov     r12, rbx                    # --- direction word: newest | oldest
+        mov     r12, rbx
 .Lqc_dw:
         mov     al, [rbx]
         test    al, al
@@ -587,7 +559,7 @@ cmd_lks:
         inc     rbx
         jmp     .Lqc_dw
 .Lqc_dwe:
-        mov     r14, rbx                    # end of the word
+        mov     r14, rbx
         mov     r15b, [rbx]
         mov     byte ptr [rbx], 0
         mov     rdi, r12
@@ -611,7 +583,7 @@ cmd_lks:
         mov     rbx, rdi
 .Lqc_dirset:
         mov     [rip+lks_dir], r13
-        # --- optional period: the first word, when it looks like one
+
         cmp     byte ptr [rbx], '"'
         je      .Lqc_flt
         cmp     byte ptr [rbx], 0x27
@@ -637,7 +609,7 @@ cmd_lks:
         mov     rdi, r12
         call    skip_ws
         mov     rbx, rdi
-        # --- filters: "quoted" / 'quoted' strings, and runs of unquoted words
+
 .Lqc_flt:
         mov     rdi, rbx
         call    skip_ws
@@ -649,8 +621,55 @@ cmd_lks:
         je      .Lqc_quote
         cmp     al, 0x27
         je      .Lqc_quote
-        mov     r12, rbx                    # unquoted run: ends before whitespace + quote, or at the end
-        mov     r14, rbx                    # r14 = end after the last non-blank character
+
+        mov     r12, rbx
+.Lqc_fw:
+        mov     al, [r12]
+        test    al, al
+        jz      .Lqc_fwe
+        cmp     al, ' '
+        je      .Lqc_fwe
+        cmp     al, 9
+        je      .Lqc_fwe
+        inc     r12
+        jmp     .Lqc_fw
+.Lqc_fwe:
+        mov     r15b, [r12]
+        mov     byte ptr [r12], 0
+        mov     rdi, rbx
+        lea     rsi, [rip+s_flag_csv]
+        call    streq
+        test    eax, eax
+        jz      .Lqc_chk_tsv
+        mov     [r12], r15b
+        mov     qword ptr [rip+lks_fmt], FMT_CSV
+        mov     rbx, r12
+        jmp     .Lqc_flt
+.Lqc_chk_tsv:
+        mov     rdi, rbx
+        lea     rsi, [rip+s_flag_tsv]
+        call    streq
+        test    eax, eax
+        jz      .Lqc_chk_md
+        mov     [r12], r15b
+        mov     qword ptr [rip+lks_fmt], FMT_TSV
+        mov     rbx, r12
+        jmp     .Lqc_flt
+.Lqc_chk_md:
+        mov     rdi, rbx
+        lea     rsi, [rip+s_flag_md]
+        call    streq
+        test    eax, eax
+        jz      .Lqc_not_flag
+        mov     [r12], r15b
+        mov     qword ptr [rip+lks_fmt], FMT_MD
+        mov     rbx, r12
+        jmp     .Lqc_flt
+
+.Lqc_not_flag:
+        mov     [r12], r15b
+        mov     r12, rbx
+        mov     r14, rbx
 .Lqc_u:
         mov     al, [rbx]
         test    al, al
@@ -672,7 +691,18 @@ cmd_lks:
         je      .Lqc_uend
         test    al, al
         jz      .Lqc_uend
-        mov     rbx, rdi                    # blanks inside the phrase stay part of it
+        cmp     al, '-'
+        jne     .Lqc_ucont
+        cmp     dword ptr [rdi], 0x7673632d # "-csv"
+        je      .Lqc_uend
+        cmp     dword ptr [rdi], 0x7673742d # "-tsv"
+        je      .Lqc_uend
+        cmp     word ptr [rdi], 0x6d2d      # "-m"
+        jne     .Lqc_ucont
+        cmp     byte ptr [rdi+2], 'd'
+        je      .Lqc_uend
+.Lqc_ucont:
+        mov     rbx, rdi
         jmp     .Lqc_u
 .Lqc_uend:
         mov     rsi, r12
@@ -681,8 +711,9 @@ cmd_lks:
         test    eax, eax
         jnz     .Lqc_many
         jmp     .Lqc_flt
+
 .Lqc_quote:
-        mov     r15b, al                    # the quote character
+        mov     r15b, al
         inc     rbx
         mov     r12, rbx
 .Lqc_q:
@@ -697,7 +728,7 @@ cmd_lks:
         mov     r14, rbx
         cmp     byte ptr [rbx], 0
         je      .Lqc_qadd
-        inc     rbx                         # step over the closing quote
+        inc     rbx
 .Lqc_qadd:
         mov     rsi, r12
         mov     rdx, r14
@@ -705,12 +736,15 @@ cmd_lks:
         test    eax, eax
         jnz     .Lqc_many
         jmp     .Lqc_flt
-        # --- run the search
+
 .Lqc_run:
+        call    ensure_arenas
+        test    rax, rax
+        jnz     .Lqc_nomem
         call    list_dir
         test    rax, rax
         jnz     .Lqc_nodir
-        xor     edi, edi                    # pass 1: count the matches
+        xor     edi, edi
         call    lks_scan
         mov     rax, [rip+lks_seen]
         mov     [rip+lks_total], rax
@@ -719,9 +753,9 @@ cmd_lks:
         lea     rdi, [rip+s_noentries]
         call    out_cstr
         jmp     .Lqc_flush
+
 .Lqc_some:
-        mov     r12, [rip+lks_cfg_limit]    # both directions show the first `limit` rows of their order
-.Lqc_sum:                                   # summary line:  [!] lks newest: top 100 of 340 matches
+        mov     r12, [rip+lks_cfg_limit]
         lea     rdi, [rip+s_lks_pre]
         call    out_cstr
         lea     rdi, [rip+s_newest]
@@ -735,11 +769,7 @@ cmd_lks:
         jz      .Lqc_sall
         cmp     rax, r12
         jbe     .Lqc_sall
-        lea     rdi, [rip+s_lks_last]       # capped
-        cmp     qword ptr [rip+lks_dir], 1
-        je      .Lqc_s2
-        lea     rdi, [rip+s_lks_first]
-.Lqc_s2:
+        lea     rdi, [rip+s_lks_top]
         call    out_cstr
         mov     rax, r12
         call    lks_out_num
@@ -760,10 +790,15 @@ cmd_lks:
         lea     rdi, [rip+s_lks_match1]
 .Lqc_sm2:
         call    out_cstr
-        mov     edi, 1                      # pass 2: print
+        mov     edi, 1
         call    lks_scan
+
 .Lqc_flush:
         call    out_flush
+        jmp     .Lqc_ret
+.Lqc_nomem:
+        ERR     m_nomem, m_nomem_len
+        mov     qword ptr [rip+exit_code], 1
         jmp     .Lqc_ret
 .Lqc_nodir:
         ERR     m_lks_nodir, m_lks_nodir_len
@@ -773,6 +808,7 @@ cmd_lks:
         jmp     .Lqc_ret
 .Lqc_usage:
         ERR     m_lks_usage, m_lks_usage_len
+        mov     qword ptr [rip+exit_code], 2
 .Lqc_ret:
         pop     r15
         pop     r14
@@ -780,3 +816,4 @@ cmd_lks:
         pop     r12
         pop     rbx
         ret
+

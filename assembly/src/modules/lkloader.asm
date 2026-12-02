@@ -1,54 +1,14 @@
 # =====================================================================
-#  LogKlerk lkloader module  v0.0.6               (src/modules/lkloader.asm)
+#  LogKlerk lkloader module  v0.1.0               (src/modules/lkloader.asm)
 #  Module manager: the bridge between main.asm and the other modules.
-#
-#  WHY IT DOES NOT "AUTO-DETECT" AT RUN TIME
-#    LK is static assembly with no libc: modules are linked at BUILD time.
-#    `make` runs scripts/genmods.sh, which scans src/modules/*.asm and writes
-#    src/modules.inc (the .include lines + the table lk_mod_table). At run time
-#    lkloader only switches the modules that are already compiled in on or off.
-#    `lkloader list` shows exactly what is compiled in.
-#
-#  main.asm never reads LK_LOADER_* itself. For lkc / lks / lkloader it calls
-#      lkl_gate(name) -> entry point | 0 (the reason was printed)
-#  and lkl_print_list / lkl_print_enabled for `-h` / `--version`.
-#
-#  Commands
-#      lkloader list             all modules: version + true/false in one view
-#      lkloader refresh          reload lk.conf (+ other *.conf) and show the list
-#      lkloader lkc true|false   enable / disable a module (writes lk.conf)
-#      lkloader lkc check        print true / false
-#
-#  Settings  ~/.config/logklerk/lk.conf, one key per module:
-#      [lkloader]
-#      LK_LOADER_LKC="true"
-#      LK_LOADER_LKS="false"
-#    * a missing key = enabled
-#    * `lkloader <mod> true|false` writes through the same temp file + atomic
-#      rename() as lkset (write_conf_atomic); the section / key is created when
-#      it does not exist
-#    * LK_LOADER_X="value" is also read from any other
-#      ~/.config/logklerk/<name>.conf (read lazily, only when a key is not in
-#      lk.conf; lk.conf wins; between two other files the first one found wins)
-#
-#  Toggle rules (identical for every module; "current" = the effective value)
-#      lkloader lkc false   current true   -> that line becomes "false"
-#      lkloader lkc false   current false  -> nothing happens
-#      lkloader lks true    current false  -> that line becomes "true"
-#      lkloader lks true    current true   -> nothing happens
-#      key missing: the line is appended (to [lkloader], created if needed)
-#
-#  Protection: lkloader is a CORE module (LK_MODF_CORE): it can not be disabled.
-#  Unknown module names print an error and set the exit code to 2.
-#  A module whose header ABI differs from LK_MOD_ABI is skipped with a warning.
 #
 #  Needs from main.asm : LK_MODULE, LK_MOD_ABI, LK_MODF_CORE, lk_mod_table (generated),
 #      lkl_keys / lkl_vals / lkl_count / lkl_store / lkl_eused / lkl_xloaded / lkl_keybuf,
 #      conf_put, init_config, parse_bool, s_sec_lkl, s_on_true, s_off_false, exit_code,
 #      out_* , write_all, strlen, streq, starts_with, skip_ws, bcopy_z, read_conf_raw,
-#      confpath, pbuf2, filebuf, dirbuf, entrybuf, ks_elen, ENTRYMAX, PATHMAX, SYS_*
+#      confpath, pbuf2, rawbuf, dirbuf, entrybuf, ks_elen, ENTRYMAX, PATHMAX, SYS_*
 # =====================================================================
-        LK_MODULE lkloader, "0.0.6", cmd_lkloader, LK_MODF_CORE
+        LK_MODULE lkloader, "0.0.9", cmd_lkloader, LK_MODF_CORE
 
         .section .rodata
 s_lkl_prefix:   .asciz "LK_LOADER_"
@@ -150,8 +110,6 @@ lkl_mkkey:
         ret
 
 # lkl_lookup(rdi=module name) -> rax = value cstr of its LK_LOADER_ key / 0 (no key).
-# lk.conf's [lkloader] is searched first; other *.conf files are read only when
-# the key is missing there (once per config load).
 # CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
 lkl_lookup:
         push    rbx
@@ -202,7 +160,6 @@ lkl_isenabled:
         ret
 
 # lkl_effective(rdi=module header) -> eax 1 = usable and switched on
-# (core modules are always on; a module with a foreign ABI is never on)
 lkl_effective:
         test    qword ptr [rdi+32], LK_MODF_CORE
         jnz     .Lkl_y1
@@ -219,8 +176,6 @@ lkl_effective:
 
 # ---------------------------------------------------------------------
 # lkl_gate(rdi=module name) -> rax = entry point / 0
-# The only door main.asm uses. On 0 the reason went to stderr and exit_code = 1:
-#   not compiled in / ABI mismatch (skipped) / switched off.
 # ---------------------------------------------------------------------
 lkl_gate:
         push    rbx
@@ -275,9 +230,7 @@ lkl_gate:
         ret
 
 # ---------------------------------------------------------------------
-# lkl_add(rdi=key cstr, rsi=value cstr): remember a key/value read from another
-# *.conf (copied into lkl_store). Keys that are already known are ignored, so
-# lk.conf (parsed first) wins. CLOBBER: rax, rcx, rdx, rsi, rdi, r8-r11
+# lkl_add(rdi=key cstr, rsi=value cstr)
 # ---------------------------------------------------------------------
 lkl_add:
         push    rbx
@@ -294,7 +247,7 @@ lkl_add:
         mov     rsi, r12
         call    streq
         test    eax, eax
-        jnz     .Lkl_a9                     # already known
+        jnz     .Lkl_a9
         inc     rbx
         jmp     .Lkl_a1
 .Lkl_a2:
@@ -302,10 +255,10 @@ lkl_add:
         jae     .Lkl_a9
         mov     rdi, r12
         call    strlen
-        mov     rbx, rax                    # key length
+        mov     rbx, rax
         mov     rdi, r13
         call    strlen
-        mov     r9, rax                     # value length
+        mov     r9, rax
         lea     rcx, [rbx+r9+2]
         mov     rdx, [rip+lkl_eused]
         lea     r8, [rdx+rcx]
@@ -334,9 +287,7 @@ lkl_add:
         ret
 
 # ---------------------------------------------------------------------
-# lkl_ingest(rdi=NUL-terminated config text, modified in place): every line
-# LK_LOADER_<X> = "value" (any section, blanks and quotes allowed) goes to lkl_add.
-# CLOBBER: everything caller-saved
+# lkl_ingest(rdi=NUL-terminated config text, modified in place)
 # ---------------------------------------------------------------------
 lkl_ingest:
         push    rbx
@@ -347,7 +298,7 @@ lkl_ingest:
 .Lkl_i1:
         cmp     byte ptr [rbx], 0
         je      .Lkl_ix
-.Lkl_i2:                                    # leading blanks
+.Lkl_i2:
         mov     al, [rbx]
         cmp     al, ' '
         je      .Lkl_i3
@@ -357,7 +308,7 @@ lkl_ingest:
         inc     rbx
         jmp     .Lkl_i2
 .Lkl_i4:
-        mov     r12, rbx                    # find the end of the line
+        mov     r12, rbx
 .Lkl_i5:
         mov     al, [r12]
         test    al, al
@@ -367,14 +318,14 @@ lkl_ingest:
         inc     r12
         jmp     .Lkl_i5
 .Lkl_i6:
-        mov     r13, r12                    # r13 = end of the line
-        mov     r14, r12                    # r14 = start of the next line
+        mov     r13, r12
+        mov     r14, r12
         cmp     byte ptr [r12], 0
         je      .Lkl_i7
         inc     r14
 .Lkl_i7:
         mov     byte ptr [r13], 0
-.Lkl_i8:                                    # trailing blanks / CR
+.Lkl_i8:
         cmp     r13, rbx
         jbe     .Lkl_i10
         mov     al, [r13-1]
@@ -394,7 +345,7 @@ lkl_ingest:
         call    starts_with
         test    eax, eax
         jz      .Lkl_inx
-        mov     rsi, rbx                    # find '='
+        mov     rsi, rbx
 .Lkl_i11:
         mov     al, [rsi]
         test    al, al
@@ -406,8 +357,8 @@ lkl_ingest:
 .Lkl_i12:
         mov     rdi, rsi
         mov     byte ptr [rsi], 0
-        inc     rsi                         # rsi = value start
-.Lkl_i13:                                   # blanks before '='
+        inc     rsi
+.Lkl_i13:
         cmp     rdi, rbx
         jbe     .Lkl_i15
         mov     al, [rdi-1]
@@ -420,7 +371,7 @@ lkl_ingest:
         mov     byte ptr [rdi], 0
         jmp     .Lkl_i13
 .Lkl_i15:
-        mov     al, [rsi]                   # blanks after '='
+        mov     al, [rsi]
         cmp     al, ' '
         je      .Lkl_i16
         cmp     al, 9
@@ -429,7 +380,7 @@ lkl_ingest:
         inc     rsi
         jmp     .Lkl_i15
 .Lkl_i17:
-        cmp     byte ptr [rsi], '"'         # "value"
+        cmp     byte ptr [rsi], '"'
         jne     .Lkl_i18
         inc     rsi
         cmp     r13, rsi
@@ -438,7 +389,7 @@ lkl_ingest:
         jne     .Lkl_i18
         mov     byte ptr [r13-1], 0
 .Lkl_i18:
-        mov     rdi, rbx                    # key = rbx, value = rsi
+        mov     rdi, rbx
         call    lkl_add
 .Lkl_inx:
         mov     rbx, r14
@@ -452,10 +403,7 @@ lkl_ingest:
 
 # ---------------------------------------------------------------------
 # lkl_load_extra(): read LK_LOADER_* keys from every ~/.config/logklerk/*.conf
-# except lk.conf (already parsed). Called at most once per config load, and only
-# when a key was not found in lk.conf. It borrows dirbuf / filebuf (nobody keeps
-# data in them between commands); the results are copied into lkl_store.
-# CLOBBER: everything caller-saved
+# Uses rawbuf (CONFMAX+2) instead of a 4 MiB filebuf.
 # ---------------------------------------------------------------------
 lkl_load_extra:
         push    rbx
@@ -466,7 +414,7 @@ lkl_load_extra:
         mov     qword ptr [rip+lkl_xloaded], 1
         lea     rdi, [rip+confpath]
         call    strlen
-        mov     r13, rax                    # r13 = length of the folder part (up to the last '/')
+        mov     r13, rax
         lea     rcx, [rip+confpath]
 .Lkl_x1:
         test    r13, r13
@@ -508,8 +456,8 @@ lkl_load_extra:
         movzx   ecx, word ptr [r14+16]
         test    ecx, ecx
         jz      .Lkl_xr
-        lea     rbx, [r14+19]               # file name
-        movzx   edx, byte ptr [r14+18]      # d_type
+        lea     rbx, [r14+19]
+        movzx   edx, byte ptr [r14+18]
         add     r14, rcx
         cmp     dl, 8
         je      .Lkl_x4
@@ -519,7 +467,7 @@ lkl_load_extra:
         mov     rdi, rbx
         call    strlen
         mov     r12, rax
-        cmp     r12, 6                      # longer than ".conf", and short enough for pbuf2
+        cmp     r12, 6
         jbe     .Lkl_x3
         cmp     r12, 120
         ja      .Lkl_x3
@@ -532,7 +480,7 @@ lkl_load_extra:
         lea     rsi, [rip+s_lkl_lkconf]
         call    streq
         test    eax, eax
-        jnz     .Lkl_x3                     # lk.conf: its [lkloader] section is parsed already
+        jnz     .Lkl_x3
         lea     rdi, [rip+pbuf2]
         lea     rsi, [rip+confpath]
         mov     rcx, r13
@@ -543,12 +491,12 @@ lkl_load_extra:
         test    rax, rax
         jz      .Lkl_x3
         mov     byte ptr [rax], 0
-        lea     rdi, [rip+filebuf]
+        lea     rdi, [rip+rawbuf]
         lea     rsi, [rip+pbuf2]
         call    read_conf_raw
         test    rax, rax
         jle     .Lkl_x3
-        lea     rdi, [rip+filebuf]
+        lea     rdi, [rip+rawbuf]
         call    lkl_ingest
         jmp     .Lkl_x3
 .Lkl_xr:
@@ -559,7 +507,7 @@ lkl_load_extra:
         pop     rbx
         ret
 
-# lkl_pad(rdi=cstr, esi=width): print the string, then spaces up to `width` (at least one)
+# lkl_pad(rdi=cstr, esi=width)
 lkl_pad:
         push    rbx
         push    r12
@@ -580,7 +528,7 @@ lkl_pad:
         pop     rbx
         ret
 
-# lkl_out_u(eax = 0..99): decimal number into the stdout buffer
+# lkl_out_u(eax = 0..99)
 lkl_out_u:
         push    rbx
         mov     ebx, eax
@@ -590,7 +538,7 @@ lkl_out_u:
         xor     edx, edx
         mov     ecx, 10
         div     ecx
-        mov     ebx, edx                    # units
+        mov     ebx, edx
         lea     edi, [rax+'0']
         call    out_ch
 .Lkl_u1:
@@ -599,13 +547,7 @@ lkl_out_u:
         pop     rbx
         ret
 
-# ---------------------------------------------------------------------
-# lkl_print_list(): the one-view table (stdout buffer, the caller flushes):
-#   [!] lkloader: 3 module(s) compiled in (...)
-#       lkc       0.0.6   true
-#       lkloader  0.0.6   true (core)
-#       lks       0.0.6   false
-# ---------------------------------------------------------------------
+# lkl_print_list()
 lkl_print_list:
         push    rbx
         push    r12
@@ -667,7 +609,7 @@ lkl_print_list:
         pop     rbx
         ret
 
-# lkl_print_enabled(): "modules: lkc lkloader lks\n" = the modules that are on (--version)
+# lkl_print_enabled()
 lkl_print_enabled:
         push    rbx
         push    r12
@@ -696,8 +638,7 @@ lkl_print_enabled:
         pop     rbx
         ret
 
-# lkl_word(rdi=text) -> rax = start of the next word (or the final NUL).
-# The word at rdi is NUL-terminated in place.  CLOBBER: rax, rdi
+# lkl_word(rdi=text) -> rax = start of the next word
 lkl_word:
 .Lkl_w1:
         mov     al, [rdi]
@@ -717,9 +658,7 @@ lkl_word:
         mov     rax, rdi
         ret
 
-# ---------------------------------------------------------------------
-# cmd_lkloader(rdi=argument cstr, writable)   entry of this module
-# ---------------------------------------------------------------------
+# cmd_lkloader(rdi=argument cstr, writable)
 cmd_lkloader:
         push    rbx
         push    r12
@@ -729,16 +668,16 @@ cmd_lkloader:
         call    skip_ws
         cmp     byte ptr [rdi], 0
         je      .Lkl_c_info
-        mov     r12, rdi                    # token 1
+        mov     r12, rdi
         call    lkl_word
         mov     rbx, rax
-        mov     r13, rbx                    # token 2 (may be empty)
+        mov     r13, rbx
         cmp     byte ptr [rbx], 0
         je      .Lkl_c_one
         mov     rdi, rbx
         call    lkl_word
         cmp     byte ptr [rax], 0
-        jne     .Lkl_c_bad                  # more than two words
+        jne     .Lkl_c_bad
         jmp     .Lkl_c_two
 .Lkl_c_one:
         mov     rdi, r12
@@ -756,9 +695,9 @@ cmd_lkloader:
         call    streq
         test    eax, eax
         jz      .Lkl_c_bad
-        call    init_config                 # refresh: the table is fixed at build time,
-        lea     rdi, [rip+s_lkl_refd]       # so this reloads lk.conf (+ other *.conf)
-        call    out_cstr                    # and shows the result
+        call    init_config
+        lea     rdi, [rip+s_lkl_refd]
+        call    out_cstr
 .Lkl_c_info:
         call    lkl_print_list
         call    out_flush
@@ -768,13 +707,13 @@ cmd_lkloader:
         call    lkl_find
         test    rax, rax
         jz      .Lkl_c_unk
-        mov     r14, rax                    # module header
+        mov     r14, rax
         mov     rdi, r13
         lea     rsi, [rip+s_lkl_check]
         call    streq
         test    eax, eax
         jnz     .Lkl_c_chk
-        mov     r15d, 1                     # wanted value
+        mov     r15d, 1
         mov     rdi, r13
         lea     rsi, [rip+s_on_true]
         call    streq
@@ -791,7 +730,7 @@ cmd_lkloader:
         jnz     .Lkl_c_s1
         test    qword ptr [r14+32], LK_MODF_CORE
         jz      .Lkl_c_s1
-        lea     rdi, [rip+m_lkl_corerr]     # never disable lkloader itself
+        lea     rdi, [rip+m_lkl_corerr]
         call    lkl_err
         mov     qword ptr [rip+exit_code], 2
         jmp     .Lkl_c_ret
@@ -799,16 +738,16 @@ cmd_lkloader:
         mov     rdi, r12
         call    lkl_lookup
         test    rax, rax
-        jz      .Lkl_c_wr                   # no key anywhere: write it
+        jz      .Lkl_c_wr
         mov     rdi, rax
         call    parse_bool
         test    eax, eax
         jns     .Lkl_c_s2
-        mov     eax, 1                      # unknown word = enabled
+        mov     eax, 1
 .Lkl_c_s2:
         cmp     eax, r15d
         jne     .Lkl_c_wr
-        lea     rdi, [rip+s_lkl_same]       # already in that state: do nothing
+        lea     rdi, [rip+s_lkl_same]
         call    out_cstr
         lea     rdi, [rip+s_on_true]
         test    r15d, r15d
@@ -820,7 +759,7 @@ cmd_lkloader:
         call    out_ch
         call    out_flush
         jmp     .Lkl_c_ret
-.Lkl_c_wr:                                  # entrybuf = LK_LOADER_<NAME>="value"\n
+.Lkl_c_wr:
         mov     rdi, r12
         call    lkl_mkkey
         lea     rdi, [rip+entrybuf]
@@ -828,7 +767,7 @@ cmd_lkloader:
         lea     rdx, [rip+entrybuf+ENTRYMAX-16]
         call    bcopy_z
         mov     rdi, rax
-        mov     word ptr [rdi], 0x223d      # ="
+        mov     word ptr [rdi], 0x223d
         add     rdi, 2
         lea     rsi, [rip+s_on_true]
         test    r15d, r15d
@@ -844,14 +783,14 @@ cmd_lkloader:
         lea     rax, [rip+entrybuf]
         sub     rdi, rax
         mov     [rip+ks_elen], rdi
-        lea     rdi, [rip+s_sec_lkl]        # same temp file + atomic rename as lkset
+        lea     rdi, [rip+s_sec_lkl]
         lea     rsi, [rip+lkl_keybuf]
         call    conf_put
         cmp     eax, 1
         je      .Lkl_c_big
         test    eax, eax
         jnz     .Lkl_c_werr
-        call    init_config                 # reload: the new value is live at once
+        call    init_config
         lea     rdi, [rip+s_lkl_pre]
         call    out_cstr
         mov     rdi, r12
@@ -881,7 +820,7 @@ cmd_lkloader:
         call    out_ch
         call    out_flush
         jmp     .Lkl_c_ret
-.Lkl_c_unk:                                 # unknown module: error + exit code 2
+.Lkl_c_unk:
         lea     rdi, [rip+m_lkl_unk1]
         call    lkl_err
         mov     rdi, r12
@@ -893,7 +832,7 @@ cmd_lkloader:
         mov     rax, [rbx]
         test    rax, rax
         jz      .Lkl_c_u2
-        lea     rdi, [rip+s_lkl_ind+3]      # a single space
+        lea     rdi, [rip+s_lkl_ind+3]
         call    lkl_err
         mov     rax, [rbx]
         mov     rdi, [rax]
