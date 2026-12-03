@@ -1,0 +1,12 @@
+.{
+    .name = .lk,
+    .version = "0.0.1",
+    .fingerprint = 0x4c4b5a4947303031,
+    .minimum_zig_version = "0.14.0",
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "tests",
+    },
+}
