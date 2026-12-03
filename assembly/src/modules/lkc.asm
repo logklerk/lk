@@ -1839,6 +1839,18 @@ decode_mapped_file:
 .Ldmf_nomd:
         cmp     dword ptr [rdi], 0x4B474F4C # "LOGK"
         jne     .Ldmf_chk_bin
+        movzx   eax, byte ptr [rdi+4]       # LOGK v4: major byte = 4 (LOGKLERK has 'L' here)
+        cmp     eax, 4
+        je      decode_logk_v4
+        cmp     eax, 5                      # LOGK major 5..31: written by a newer lk
+        jb      .Ldmf_v1chk
+        cmp     eax, 31
+        ja      .Ldmf_v1chk
+        mov     eax, 4
+        call    v4_warn_once
+        mov     eax, -1
+        ret
+.Ldmf_v1chk:
         cmp     word ptr [rdi+4], 0x0001
         je      decode_logk_v1
         cmp     rsi, LOGK_HDR_SZ                    # LOGKLERK\x02 (6-bit + whitened)
@@ -2734,3 +2746,147 @@ cmd_lkc:
         pop     r12
         pop     rbx
         ret
+
+
+
+# ---------------------------------------------------------------------
+# LOGK v4 reader (lk-asm 0.2.0): walk the stream with the shared decoder
+# decode_logk_v4(rdi=buf, rsi=len) -> eax 0 ok / -1 error
+# ---------------------------------------------------------------------
+decode_logk_v4:
+        lea     rdx, [rip+v4_lkc_cb]
+        call    v4_walk
+        test    eax, eax
+        js      .Ldv4_bad
+        mov     ecx, [rip+v4_flags]
+        test    ecx, V4F_CORRUPT
+        jz      .Ldv4_c1
+        mov     eax, 0
+        push    rcx
+        call    v4_warn_once
+        pop     rcx
+.Ldv4_c1:
+        test    ecx, V4F_NEWER|V4F_SDUNK
+        jz      .Ldv4_ok
+        mov     eax, 1
+        call    v4_warn_once
+.Ldv4_ok:
+        xor     eax, eax
+        ret
+.Ldv4_bad:
+        cmp     eax, -2
+        jne     .Ldv4_nm
+        mov     eax, 3
+        call    v4_warn_once
+.Ldv4_nm:
+        mov     eax, -1
+        ret
+
+# v4_warn_once(eax = message index 0..4): prints to stderr at most once per process
+v4_warn_once:
+        push    rbx
+        mov     ecx, eax
+        mov     ebx, 1
+        shl     ebx, cl
+        test    [rip+v4_warned], ebx
+        jnz     .Lv4wo_ret
+        or      [rip+v4_warned], ebx
+        shl     eax, 4
+        lea     rdx, [rip+v4_msgtab]
+        mov     rsi, [rdx+rax]
+        mov     rdx, [rdx+rax+8]
+        mov     edi, 2
+        call    write_all
+.Lv4wo_ret:
+        pop     rbx
+        ret
+
+# v4_lkc_cb(rdi=&v4_row): copies one decoded row into the record + decode arenas.
+# Preserves callee-saved registers; returns eax != 0 when the arenas are full.
+v4_lkc_cb:
+        push    rbx
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        mov     rbx, rdi
+        mov     rcx, [rbx+16]
+        add     rcx, [rbx+32]
+        add     rcx, [rbx+48]
+        add     rcx, 3
+        call    alloc_dec
+        test    rax, rax
+        jz      .Lv4cb_stop
+        mov     r12, rax
+        call    alloc_rec
+        test    rdi, rdi
+        jz      .Lv4cb_stop
+        mov     r13, rdi
+        mov     r14, r12                    # tag ptr
+        mov     rdi, r12
+        mov     rsi, [rbx+8]
+        mov     rcx, [rbx+16]
+        rep movsb
+        mov     byte ptr [rdi], 0
+        inc     rdi
+        mov     r15, rdi                    # ctx ptr
+        mov     rsi, [rbx+24]
+        mov     rcx, [rbx+32]
+        rep movsb
+        mov     byte ptr [rdi], 0
+        inc     rdi
+        mov     r12, rdi                    # act ptr
+        mov     rsi, [rbx+40]
+        mov     rcx, [rbx+48]
+        rep movsb
+        mov     byte ptr [rdi], 0
+        mov     rax, [rbx]
+        mov     [r13+MR_TS_KEY], rax
+        mov     rcx, [rbx+56]
+        mov     [r13+MR_LINE_NO], rcx
+        mov     [r13+MR_TAG_PTR], r14
+        mov     rcx, [rbx+16]
+        mov     [r13+MR_TAG_LEN], ecx
+        mov     [r13+MR_CTX_PTR], r15
+        mov     rcx, [rbx+32]
+        mov     [r13+MR_CTX_LEN], ecx
+        mov     [r13+MR_ACT_PTR], r12
+        mov     rcx, [rbx+48]
+        mov     [r13+MR_ACT_LEN], ecx
+        mov     dword ptr [r13+MR_FLAGS], 0
+        cmp     dword ptr [rip+doc_year], 0
+        jne     .Lv4cb_ok
+        call    seed_doc_ymd_from_ts        # rax = ts_key
+.Lv4cb_ok:
+        xor     eax, eax
+        jmp     .Lv4cb_ret
+.Lv4cb_stop:
+        mov     eax, 1
+.Lv4cb_ret:
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rbx
+        ret
+
+        .section .rodata
+        .balign 8
+v4_msg0:  .ascii "[!] lkc: LOGK v4 rusak/terpotong; baris setelah kerusakan dilewati\n"
+          .equ v4_msg0_len, . - v4_msg0
+v4_msg1:  .ascii "[!] lkc: LOGK v4 butuh Standard Dictionary lebih baru (perbarui lk)\n"
+          .equ v4_msg1_len, . - v4_msg1
+v4_msg2:  .ascii "[!] lkc: LOGK v4 tidak dikenal\n"
+          .equ v4_msg2_len, . - v4_msg2
+v4_msg3:  .ascii "[!] lkc: LOGK v4 hash_alg tidak didukung (perbarui lk)\n"
+          .equ v4_msg3_len, . - v4_msg3
+v4_msg4:  .ascii "[!] lkc: versi mayor LOGK lebih baru dari lk ini (perbarui lk)\n"
+          .equ v4_msg4_len, . - v4_msg4
+        .balign 8
+v4_msgtab:
+        .quad v4_msg0, v4_msg0_len, v4_msg1, v4_msg1_len, v4_msg2, v4_msg2_len
+        .quad v4_msg3, v4_msg3_len, v4_msg4, v4_msg4_len
+        .section .bss
+v4_warned:      .skip 8
+        .text
+

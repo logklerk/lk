@@ -48,6 +48,7 @@ cfg_autoclear: .skip 8
 cfg_keepban:   .skip 8
 cfg_clrscroll: .skip 8
 cfg_dimhist:   .skip 8
+cfg_logkver:   .skip 8
 cfg_lknum:     .skip 8
 lkl_count:  .skip 8
 lkl_xloaded:.skip 8
@@ -129,4 +130,5 @@ hist_cnt:   .skip 8        # line editor: total lines ever stored
         BSS hist_buf,   HIST_MAX*(LINEMAX+1)
         BSS dirbuf,     DIRSZ, 64
         BSS outbuf,     OUTSZ, 64
+
 

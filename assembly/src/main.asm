@@ -1,5 +1,5 @@
 # =====================================================================
-#  LogKlerk Assembly Binary (.logk)  v0.1.2
+#  LogKlerk Assembly Binary (.logk)  v0.2.0
 #  x86-64 Linux | GNU as (Intel syntax) | no libc, pure syscalls
 #
 #  Rarely edited (look & feel, defaults):        src/config/
@@ -10,7 +10,8 @@
 #      ui.inc           banner, prompts, prefixes, help text, messages
 #  Core logic:                                   src/core/
 #      format.inc strings.inc state.inc macros.inc   tables / data / bss
-#      util codec timefmt output session config tail exec lkset lineedit repl .asm
+#      util codec logk4 logk4w timefmt output session config tail exec lkset lineedit repl .asm
+#      logk4/logk4w = LOGK v4 (universal pointers, SD rev1), tools/ regenerates config/sd_rev1.inc
 #  Plug-in modules (generated list):             src/modules/*.asm
 #      lkloader (core)  lkc (reader)  lks (search)
 #  Assets: src/assets/banner.txt
@@ -35,6 +36,8 @@
 
         .include "core/util.asm"
         .include "core/codec.asm"
+        .include "core/logk4.asm"
+        .include "core/logk4w.asm"
         .include "core/timefmt.asm"
         .include "core/output.asm"
         .include "core/session.asm"
@@ -48,3 +51,4 @@
         .include "core/lkset.asm"
         .include "core/lineedit.asm"
         .include "core/repl.asm"
+

@@ -601,6 +601,26 @@ print_version:
         mov     edx, s_verline_len
         call    out_bytes
         call    lkl_print_enabled
+        lea     rsi, [rip+s_verlogk]
+        mov     edx, s_verlogk_len
+        call    out_bytes
+        mov     rax, [rip+sd_hash]          # SD rev1 integrity hash (H64 of the text column)
+        lea     rdi, [rip+tsbuf]
+        mov     ecx, 60
+.Lpv_hx:
+        mov     rdx, rax
+        shr     rdx, cl
+        and     edx, 15
+        lea     r8, [rip+v4_hexd]
+        mov     dl, [r8+rdx]
+        mov     [rdi], dl
+        inc     rdi
+        sub     ecx, 4
+        jns     .Lpv_hx
+        mov     byte ptr [rdi], 10
+        lea     rsi, [rip+tsbuf]
+        mov     edx, 17
+        call    out_bytes
         jmp     out_flush
 
 # cli_join(): argv[1..] -> linebuf joined by spaces; rax = length (-1 if too long)
@@ -747,6 +767,7 @@ _start:
         call    print_version
 .Lst_exit:
         call    out_flush
+        call    v4_finish                   # LOGK v4: set CLEAN + final counters
         cmp     qword ptr [rip+fd], 0
         jl      .Lst_bye
         mov     eax, SYS_close
@@ -758,3 +779,5 @@ _start:
         syscall
 .Lst_nohome:
         DIE     m_nohome, m_nohome_len, 1
+
+

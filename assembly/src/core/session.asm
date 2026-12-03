@@ -176,6 +176,10 @@ ensure_open:
         mov     eax, SYS_open
         lea     rdi, [rip+pathbuf]
         mov     esi, O_WRONLY|O_CREAT|O_EXCL|O_APPEND|O_CLOEXEC|O_NOFOLLOW
+        cmp     qword ptr [rip+wr_mode], 3
+        jne     .Leo_flags
+        and     esi, ~O_APPEND              # v4: pwrite() header patches need a non-append fd
+.Leo_flags:
         mov     edx, 0600
         syscall
         cmp     rax, EEXIST_NEG
@@ -194,10 +198,18 @@ ensure_open:
         mov     qword ptr [rip+md_last_hh], 0
         cmp     rcx, 2
         je      .Leo_setname                # .md: headings are written with the first entry
+        cmp     rcx, 3
+        je      .Leo_v4hdr
         cmp     rcx, 1
         je      .Leo_csvhdr
         mov     edi, eax
         call    write_logk_header
+        test    rax, rax
+        jnz     .Leo_failc
+        jmp     .Leo_setname
+.Leo_v4hdr:
+        mov     edi, eax
+        call    v4_write_header
         test    rax, rax
         jnz     .Leo_failc
         jmp     .Leo_setname
@@ -321,6 +333,8 @@ emit_entry:
         je      .Lee_csv
         cmp     rax, 2
         je      .Lee_md
+        cmp     rax, 3
+        je      .Lee_v4
 
         # Build unwhitened inner payload inside newbuf[0..]
         lea     rsi, [rip+tsbuf]
@@ -583,6 +597,17 @@ emit_entry:
         jnz     .Lee_ewrite
         xor     eax, eax
         jmp     .Lee_out
+.Lee_v4:
+        mov     rdi, r12
+        mov     rsi, r13
+        mov     rdx, r14
+        mov     rcx, r15
+        call    v4_emit_row
+        cmp     eax, 2
+        je      .Lee_ewrite
+        test    eax, eax
+        jnz     .Lee_ebig
+        jmp     .Lee_out                    # eax = 0
 .Lee_eopen:
         ERR     m_open, m_open_len
         jmp     .Lee_fail
@@ -601,4 +626,6 @@ emit_entry:
         pop     rbp
         pop     rbx
         ret
+
+
 

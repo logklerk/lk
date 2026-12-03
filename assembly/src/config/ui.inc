@@ -3,7 +3,7 @@
 banner_art:
         .incbin "assets/banner.txt"
         .equ banner_art_len, . - banner_art
-s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.1.2 |\n"
+s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.2.0 |\n"
         .equ s_ban1_len, . - s_ban1
 s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget' |\n"
         .equ s_ban2_len, . - s_ban2
@@ -41,7 +41,7 @@ s_clr:          .ascii "\033[H\033[2J\033[3J"
         .equ s_clr_len, . - s_clr
 m_usage:
 s_verline:
-        .ascii "LogKlerk asm v0.1.2\n"
+        .ascii "LogKlerk asm v0.2.0\n"
         .equ s_verline_len, . - s_verline
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"
@@ -52,9 +52,13 @@ s_verline:
         .ascii "  clear                   bersihkan layar (+ banner bila LK_KEEP_BANNER)\n"
         .ascii "  lk <perintah...>        jalankan perintah/alias Linux dan catat sbg \"bash\"\n"
         .ascii "  <teks biasa>            kata pertama bukan perintah => hanya dicatat sbg catatan\n"
-        .ascii "  lk --version            versi + modul aktif\n"
+        .ascii "  lk --version            versi + modul aktif + format LOGK/SD\n"
         .ascii "config: ~/.config/logklerk/lk.conf (default LK_DEFAULT_EXTENSION=\"logk\")\n"
+        .ascii "format: LK_LOGK_VERSION=\"4\" menulis LOGK v4 (default \"2\"); baca v1-v4\n"
         .equ m_usage_len, . - m_usage
+s_verlogk:
+        .ascii "logk: baca v1-v4, tulis v2 (default) atau v4 (LK_LOGK_VERSION=\"4\"); SD rev 1, h64 "
+        .equ s_verlogk_len, . - s_verlogk
 m_nohome:   .ascii "lk: variabel HOME tidak ada\n"
         .equ m_nohome_len, . - m_nohome
 m_noact:    .ascii "lk: key dikenal tapi teks kosong. Pakai: lk <key> <teks>\n"

@@ -327,6 +327,12 @@ validate_settings:
 .Lv_m2:
         mov     eax, 2
 .Lv_mset:
+        test    rax, rax
+        jnz     .Lv_mset2
+        cmp     qword ptr [rip+cfg_logkver], 4     # LK_LOGK_VERSION="4" selects LOGK v4
+        jne     .Lv_mset2
+        mov     eax, 3
+.Lv_mset2:
         mov     [rip+wr_mode], rax
 
         mov     rax, [rip+tail_lines]

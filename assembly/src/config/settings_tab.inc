@@ -14,9 +14,11 @@ setting_tab:
         .quad s_k_keepban,   2, cfg_keepban
         .quad s_k_clrscr,    2, cfg_clrscroll
         .quad s_k_dimhist,   2, cfg_dimhist
+        .quad s_k_logkver,   1, cfg_logkver
         .quad s_k_lknum,     2, cfg_lknum
         .quad s_k_cdate,     0, col_ptr
         .quad s_k_ctags,     0, col_ptr+8
         .quad s_k_cctx,      0, col_ptr+16
         .quad s_k_cact,      0, col_ptr+24
         .quad 0
+

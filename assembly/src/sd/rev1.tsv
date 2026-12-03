@@ -1,0 +1,765 @@
+0	CTX	none
+1	CTX	bash
+2	CTX	lkcommands
+3	CTX	lklktags
+16	TEXT	ls
+17	TEXT	cd 
+18	TEXT	git 
+19	TEXT	status
+20	TEXT	git status
+21	TEXT	commit 
+22	TEXT	-m 
+23	TEXT	push
+24	TEXT	pull
+25	TEXT	sudo 
+26	TEXT	apt 
+27	TEXT	install 
+28	TEXT	nix 
+29	TEXT	docker 
+30	TEXT	ssh 
+31	TEXT	cat 
+32	TEXT	grep 
+33	TEXT	echo 
+34	TEXT	systemctl 
+35	TEXT	--help
+36	TEXT	lk
+37	TEXT	lkc
+38	TEXT	lkc 
+39	TEXT	lks 
+40	TEXT	lkso 
+41	TEXT	nixos-rebuild 
+42	TEXT	switch 
+43	TEXT	--option 
+44	TEXT	extra-substituters 
+45	TEXT	https://
+46	TEXT	http://
+47	TEXT	/etc/
+48	TEXT	/usr/
+49	TEXT	/home/
+50	TEXT	/var/
+51	TEXT	/tmp/
+52	TEXT	~/
+53	TEXT	.config/
+54	TEXT	~/.config/
+55	TEXT	.local/share/
+56	TEXT	cp 
+57	TEXT	mv 
+58	TEXT	rm 
+59	TEXT	-rf 
+60	TEXT	mkdir 
+61	TEXT	-p 
+62	TEXT	chmod 
+63	TEXT	chown 
+64	TEXT	find 
+65	TEXT	-name 
+66	TEXT	python3 
+67	TEXT	python 
+68	TEXT	pip 
+69	TEXT	cargo 
+70	TEXT	build
+71	TEXT	run 
+72	TEXT	test
+73	TEXT	make 
+74	TEXT	npm 
+75	TEXT	node 
+76	TEXT	curl 
+77	TEXT	wget 
+78	TEXT	tar 
+79	TEXT	-xzf 
+80	TEXT	-czf 
+81	TEXT	vim 
+82	TEXT	nano 
+83	TEXT	less 
+84	TEXT	head 
+85	TEXT	tail 
+86	TEXT	-f 
+87	TEXT	-n 
+88	TEXT	-v 
+89	TEXT	-r 
+90	TEXT	-l 
+91	TEXT	-a 
+92	TEXT	-la
+93	TEXT	-h 
+94	TEXT	--version
+95	TEXT	--verbose 
+96	TEXT	add 
+97	TEXT	checkout 
+98	TEXT	branch
+99	TEXT	merge 
+100	TEXT	log
+101	TEXT	diff
+102	TEXT	clone 
+103	TEXT	remote 
+104	TEXT	origin 
+105	TEXT	main
+106	TEXT	update
+107	TEXT	upgrade
+108	TEXT	remove 
+109	TEXT	search 
+110	TEXT	list
+111	TEXT	start
+112	TEXT	stop
+113	TEXT	restart
+114	TEXT	enable 
+115	TEXT	disable 
+116	TEXT	the 
+117	TEXT	and 
+118	TEXT	to 
+119	TEXT	of 
+120	TEXT	a 
+121	TEXT	in 
+122	TEXT	is 
+123	TEXT	for 
+124	TEXT	with 
+125	TEXT	on 
+126	TEXT	that 
+127	TEXT	this 
+128	TEXT	git add 
+129	TEXT	git commit -m 
+130	TEXT	git push origin 
+131	TEXT	git pull origin 
+132	TEXT	git checkout -b 
+133	TEXT	git diff 
+134	TEXT	git log 
+135	TEXT	git clone 
+136	TEXT	git stash
+137	TEXT	git rebase 
+138	TEXT	git merge 
+139	TEXT	git branch
+140	TEXT	git fetch
+141	TEXT	git reset 
+142	TEXT	git remote -v
+143	TEXT	git init
+144	TEXT	git tag 
+145	TEXT	git show 
+146	TEXT	git restore 
+147	TEXT	git rm 
+148	TEXT	git mv 
+149	TEXT	git config 
+150	TEXT	git blame 
+151	TEXT	git cherry-pick 
+152	TEXT	ls -la
+153	TEXT	ls -l
+154	TEXT	ls -a
+155	TEXT	ll
+156	TEXT	la
+157	TEXT	pwd
+158	TEXT	clear
+159	TEXT	exit
+160	TEXT	history
+161	TEXT	whoami
+162	TEXT	date
+163	TEXT	uptime
+164	TEXT	top
+165	TEXT	htop
+166	TEXT	df -h
+167	TEXT	du -sh 
+168	TEXT	free -h
+169	TEXT	ps aux
+170	TEXT	kill 
+171	TEXT	killall 
+172	TEXT	which 
+173	TEXT	whereis 
+174	TEXT	man 
+175	TEXT	info 
+176	TEXT	type 
+177	TEXT	alias 
+178	TEXT	source 
+179	TEXT	export 
+180	TEXT	env
+181	TEXT	printenv
+182	TEXT	set 
+183	TEXT	unset 
+184	TEXT	sudo apt 
+185	TEXT	sudo apt-get 
+186	TEXT	sudo systemctl 
+187	TEXT	sudo nixos-rebuild 
+188	TEXT	sudo pacman -S 
+189	TEXT	sudo dnf 
+190	TEXT	sudo rm 
+191	TEXT	sudo mv 
+192	TEXT	sudo cp 
+193	TEXT	sudo vim 
+194	TEXT	sudo nano 
+195	TEXT	sudo chmod 
+196	TEXT	sudo chown 
+197	TEXT	sudo -i
+198	TEXT	sudo su
+199	TEXT	sudo reboot
+200	TEXT	sudo shutdown 
+201	TEXT	apt-get 
+202	TEXT	apt update
+203	TEXT	apt upgrade
+204	TEXT	apt install 
+205	TEXT	apt remove 
+206	TEXT	apt search 
+207	TEXT	apt list 
+208	TEXT	dpkg -i 
+209	TEXT	dpkg -l
+210	TEXT	snap 
+211	TEXT	flatpak 
+212	TEXT	pacman -Syu
+213	TEXT	pacman -S 
+214	TEXT	yay -S 
+215	TEXT	dnf install 
+216	TEXT	yum install 
+217	TEXT	brew install 
+218	TEXT	brew update
+219	TEXT	systemctl status 
+220	TEXT	systemctl start 
+221	TEXT	systemctl stop 
+222	TEXT	systemctl restart 
+223	TEXT	systemctl enable 
+224	TEXT	systemctl disable 
+225	TEXT	systemctl --user 
+226	TEXT	journalctl -u 
+227	TEXT	journalctl -xe
+228	TEXT	journalctl -f
+229	TEXT	--now 
+230	TEXT	--user 
+231	TEXT	-u 
+232	TEXT	nix-shell 
+233	TEXT	nix-env 
+234	TEXT	nix-build 
+235	TEXT	nix-collect-garbage
+236	TEXT	nix develop
+237	TEXT	nix build
+238	TEXT	nix run 
+239	TEXT	nix flake 
+240	TEXT	nix-channel 
+241	TEXT	home-manager switch
+242	TEXT	flake.nix
+243	TEXT	configuration.nix
+244	TEXT	--flake 
+245	TEXT	--impure
+246	TEXT	--show-trace
+247	TEXT	--upgrade
+248	TEXT	nixpkgs
+249	TEXT	nixos
+250	TEXT	-A 
+251	TEXT	-i 
+252	TEXT	docker run 
+253	TEXT	docker ps
+254	TEXT	docker ps -a
+255	TEXT	docker build 
+256	TEXT	docker images
+257	TEXT	docker exec -it 
+258	TEXT	docker stop 
+259	TEXT	docker rm 
+260	TEXT	docker rmi 
+261	TEXT	docker pull 
+262	TEXT	docker compose 
+263	TEXT	docker-compose 
+264	TEXT	docker logs 
+265	TEXT	docker volume 
+266	TEXT	docker network 
+267	TEXT	-it 
+268	TEXT	--rm 
+269	TEXT	-d 
+270	TEXT	-e 
+271	TEXT	--name 
+272	TEXT	-p 80:80 
+273	TEXT	Dockerfile
+274	TEXT	docker-compose.yml
+275	TEXT	ssh-keygen 
+276	TEXT	ssh-copy-id 
+277	TEXT	scp 
+278	TEXT	rsync -av 
+279	TEXT	rsync 
+280	TEXT	sftp 
+281	TEXT	ping 
+282	TEXT	traceroute 
+283	TEXT	nslookup 
+284	TEXT	dig 
+285	TEXT	netstat 
+286	TEXT	ss -tulpn
+287	TEXT	ip addr
+288	TEXT	ip a
+289	TEXT	ifconfig
+290	TEXT	nmap 
+291	TEXT	iptables 
+292	TEXT	ufw 
+293	TEXT	curl -s 
+294	TEXT	curl -L 
+295	TEXT	curl -o 
+296	TEXT	curl -X POST 
+297	TEXT	wget -O 
+298	TEXT	-H 
+299	TEXT	-X 
+300	TEXT	--data 
+301	TEXT	-sS 
+302	TEXT	-fsSL 
+303	TEXT	localhost
+304	TEXT	127.0.0.1
+305	TEXT	0.0.0.0
+306	TEXT	:8080
+307	TEXT	:3000
+308	TEXT	:80
+309	TEXT	:443
+310	TEXT	cat /etc/
+311	TEXT	cat ~/
+312	TEXT	tail -f 
+313	TEXT	tail -n 
+314	TEXT	head -n 
+315	TEXT	less +F 
+316	TEXT	grep -r 
+317	TEXT	grep -i 
+318	TEXT	grep -v 
+319	TEXT	grep -n 
+320	TEXT	grep -E 
+321	TEXT	egrep 
+322	TEXT	sed -i 
+323	TEXT	sed -e 
+324	TEXT	sed 's/
+325	TEXT	awk '
+326	TEXT	awk -F 
+327	TEXT	sort 
+328	TEXT	sort -u
+329	TEXT	sort -n 
+330	TEXT	uniq 
+331	TEXT	uniq -c
+332	TEXT	wc -l
+333	TEXT	cut -d 
+334	TEXT	cut -f 
+335	TEXT	tr -d 
+336	TEXT	xargs 
+337	TEXT	xargs -I 
+338	TEXT	tee 
+339	TEXT	tee -a 
+340	TEXT	basename 
+341	TEXT	dirname 
+342	TEXT	readlink -f 
+343	TEXT	realpath 
+344	TEXT	touch 
+345	TEXT	stat 
+346	TEXT	file 
+347	TEXT	ln -s 
+348	TEXT	diff -u 
+349	TEXT	patch 
+350	TEXT	find . -name 
+351	TEXT	find / -name 
+352	TEXT	find . -type f 
+353	TEXT	-type f 
+354	TEXT	-type d 
+355	TEXT	-exec 
+356	TEXT	-maxdepth 
+357	TEXT	-mtime 
+358	TEXT	-size 
+359	TEXT	locate 
+360	TEXT	updatedb
+361	TEXT	tar -xzf 
+362	TEXT	tar -czf 
+363	TEXT	tar -xf 
+364	TEXT	tar -cf 
+365	TEXT	tar xvf 
+366	TEXT	tar xzf 
+367	TEXT	tar czf 
+368	TEXT	gzip 
+369	TEXT	gunzip 
+370	TEXT	zip 
+371	TEXT	unzip 
+372	TEXT	7z 
+373	TEXT	xz 
+374	TEXT	bzip2 
+375	TEXT	zcat 
+376	TEXT	chmod +x 
+377	TEXT	chmod 755 
+378	TEXT	chmod 644 
+379	TEXT	chmod -R 
+380	TEXT	chown -R 
+381	TEXT	chgrp 
+382	TEXT	umask 
+383	TEXT	setfacl 
+384	TEXT	getfacl 
+385	TEXT	python3 -m 
+386	TEXT	python3 -m venv 
+387	TEXT	python -m venv 
+388	TEXT	source venv/bin/activate
+389	TEXT	source .venv/bin/activate
+390	TEXT	pip install 
+391	TEXT	pip3 install 
+392	TEXT	pip install -r requirements.txt
+393	TEXT	pip list
+394	TEXT	pip freeze
+395	TEXT	pytest
+396	TEXT	python3 -m pytest
+397	TEXT	requirements.txt
+398	TEXT	main.py
+399	TEXT	.py
+400	TEXT	import 
+401	TEXT	def 
+402	TEXT	class 
+403	TEXT	print(
+404	TEXT	__name__
+405	TEXT	cargo build
+406	TEXT	cargo run
+407	TEXT	cargo test
+408	TEXT	cargo check
+409	TEXT	cargo build --release
+410	TEXT	cargo fmt
+411	TEXT	cargo clippy
+412	TEXT	cargo add 
+413	TEXT	cargo new 
+414	TEXT	cargo install 
+415	TEXT	cargo update
+416	TEXT	rustc 
+417	TEXT	rustup 
+418	TEXT	Cargo.toml
+419	TEXT	Cargo.lock
+420	TEXT	src/main.rs
+421	TEXT	src/lib.rs
+422	TEXT	.rs
+423	TEXT	npm install
+424	TEXT	npm run 
+425	TEXT	npm run dev
+426	TEXT	npm run build
+427	TEXT	npm start
+428	TEXT	npm test
+429	TEXT	npx 
+430	TEXT	yarn 
+431	TEXT	yarn add 
+432	TEXT	pnpm 
+433	TEXT	node_modules
+434	TEXT	package.json
+435	TEXT	package-lock.json
+436	TEXT	.js
+437	TEXT	.ts
+438	TEXT	.json
+439	TEXT	.yaml
+440	TEXT	.yml
+441	TEXT	.toml
+442	TEXT	.md
+443	TEXT	.txt
+444	TEXT	.log
+445	TEXT	.conf
+446	TEXT	.sh
+447	TEXT	.html
+448	TEXT	.css
+449	TEXT	make clean
+450	TEXT	make install
+451	TEXT	make test
+452	TEXT	make -j
+453	TEXT	cmake 
+454	TEXT	cmake --build 
+455	TEXT	gcc 
+456	TEXT	g++ 
+457	TEXT	clang 
+458	TEXT	-o 
+459	TEXT	-O2 
+460	TEXT	-Wall 
+461	TEXT	-std=
+462	TEXT	ld 
+463	TEXT	as 
+464	TEXT	objdump -d 
+465	TEXT	gdb 
+466	TEXT	valgrind 
+467	TEXT	strace 
+468	TEXT	ltrace 
+469	TEXT	readelf 
+470	TEXT	nm 
+471	TEXT	vi 
+472	TEXT	nvim 
+473	TEXT	emacs 
+474	TEXT	code 
+475	TEXT	code .
+476	TEXT	vim ~/
+477	TEXT	nvim ~/
+478	TEXT	$EDITOR 
+479	TEXT	:wq
+480	TEXT	:q!
+481	TEXT	echo "
+482	TEXT	echo $
+483	TEXT	echo $HOME
+484	TEXT	echo $PATH
+485	TEXT	$HOME/
+486	TEXT	$PATH
+487	TEXT	$USER
+488	TEXT	$PWD
+489	TEXT	$(
+490	TEXT	${
+491	TEXT	&& 
+492	TEXT	>> 
+493	TEXT	> /dev/null
+494	TEXT	2>&1
+495	TEXT	2>/dev/null
+496	TEXT	/dev/null
+497	TEXT	/dev/
+498	TEXT	/proc/
+499	TEXT	/sys/
+500	TEXT	/bin/
+501	TEXT	/sbin/
+502	TEXT	/opt/
+503	TEXT	/mnt/
+504	TEXT	/media/
+505	TEXT	/run/
+506	TEXT	/srv/
+507	TEXT	/root/
+508	TEXT	/lib/
+509	TEXT	/boot/
+510	TEXT	/nix/store/
+511	TEXT	/usr/bin/
+512	TEXT	/usr/local/
+513	TEXT	/usr/share/
+514	TEXT	/var/log/
+515	TEXT	/etc/nixos/
+516	TEXT	/etc/ssh/
+517	TEXT	/etc/hosts
+518	TEXT	/etc/passwd
+519	TEXT	/etc/fstab
+520	TEXT	~/Downloads/
+521	TEXT	~/Documents/
+522	TEXT	~/.ssh/
+523	TEXT	~/.local/
+524	TEXT	~/.bashrc
+525	TEXT	~/.zshrc
+526	TEXT	~/.profile
+527	TEXT	.ssh/
+528	TEXT	.git/
+529	TEXT	.gitignore
+530	TEXT	.env
+531	TEXT	.bashrc
+532	TEXT	.zshrc
+533	TEXT	.profile
+534	TEXT	mount 
+535	TEXT	umount 
+536	TEXT	lsblk
+537	TEXT	blkid
+538	TEXT	fdisk -l
+539	TEXT	mkfs.
+540	TEXT	dd if=
+541	TEXT	parted 
+542	TEXT	lsusb
+543	TEXT	lspci
+544	TEXT	lsmod
+545	TEXT	modprobe 
+546	TEXT	dmesg
+547	TEXT	uname -a
+548	TEXT	uname -r
+549	TEXT	lscpu
+550	TEXT	hostname
+551	TEXT	hostnamectl
+552	TEXT	timedatectl
+553	TEXT	loginctl
+554	TEXT	nmcli 
+555	TEXT	bluetoothctl
+556	TEXT	pactl 
+557	TEXT	amixer 
+558	TEXT	xrandr
+559	TEXT	xdg-open 
+560	TEXT	notify-send 
+561	TEXT	wl-copy
+562	TEXT	wl-paste
+563	TEXT	xclip 
+564	TEXT	crontab -e
+565	TEXT	crontab -l
+566	TEXT	at 
+567	TEXT	sleep 
+568	TEXT	watch 
+569	TEXT	time 
+570	TEXT	nohup 
+571	TEXT	bg
+572	TEXT	fg
+573	TEXT	jobs
+574	TEXT	disown
+575	TEXT	screen 
+576	TEXT	tmux 
+577	TEXT	tmux attach
+578	TEXT	tmux new -s 
+579	TEXT	tmux ls
+580	TEXT	gpg 
+581	TEXT	openssl 
+582	TEXT	sha256sum 
+583	TEXT	md5sum 
+584	TEXT	base64 
+585	TEXT	jq 
+586	TEXT	yq 
+587	TEXT	xxd 
+588	TEXT	hexdump -C 
+589	TEXT	od -c 
+590	TEXT	strings 
+591	TEXT	bc
+592	TEXT	expr 
+593	TEXT	seq 
+594	TEXT	shuf 
+595	TEXT	rev 
+596	TEXT	paste 
+597	TEXT	column -t
+598	TEXT	lkset
+599	TEXT	lkset tail 
+600	TEXT	lkloader
+601	TEXT	taxonomy
+602	TEXT	commands
+603	TEXT	lktags
+604	TEXT	lkc -md
+605	TEXT	lkc -csv
+606	TEXT	lkc -tsv
+607	TEXT	lks -md
+608	TEXT	lksn 
+609	TEXT	the
+610	TEXT	and
+611	TEXT	that
+612	TEXT	have
+613	TEXT	for
+614	TEXT	not
+615	TEXT	with
+616	TEXT	you
+617	TEXT	this
+618	TEXT	but
+619	TEXT	his
+620	TEXT	from
+621	TEXT	they
+622	TEXT	say
+623	TEXT	her
+624	TEXT	she
+625	TEXT	will
+626	TEXT	one
+627	TEXT	all
+628	TEXT	would
+629	TEXT	there
+630	TEXT	their
+631	TEXT	what
+632	TEXT	out
+633	TEXT	about
+634	TEXT	who
+635	TEXT	get
+636	TEXT	which
+637	TEXT	when
+638	TEXT	make
+639	TEXT	can
+640	TEXT	like
+641	TEXT	time
+642	TEXT	just
+643	TEXT	him
+644	TEXT	know
+645	TEXT	take
+646	TEXT	people
+647	TEXT	into
+648	TEXT	year
+649	TEXT	your
+650	TEXT	good
+651	TEXT	some
+652	TEXT	could
+653	TEXT	them
+654	TEXT	see
+655	TEXT	other
+656	TEXT	than
+657	TEXT	then
+658	TEXT	now
+659	TEXT	look
+660	TEXT	only
+661	TEXT	come
+662	TEXT	its
+663	TEXT	over
+664	TEXT	think
+665	TEXT	also
+666	TEXT	back
+667	TEXT	after
+668	TEXT	use
+669	TEXT	two
+670	TEXT	how
+671	TEXT	our
+672	TEXT	work
+673	TEXT	first
+674	TEXT	well
+675	TEXT	way
+676	TEXT	even
+677	TEXT	new
+678	TEXT	want
+679	TEXT	because
+680	TEXT	any
+681	TEXT	these
+682	TEXT	give
+683	TEXT	day
+684	TEXT	most
+685	TEXT	us
+686	TEXT	 of the 
+687	TEXT	 in the 
+688	TEXT	 to the 
+689	TEXT	 and the 
+690	TEXT	 on the 
+691	TEXT	 for the 
+692	TEXT	 it is 
+693	TEXT	 is a 
+694	TEXT	 there is 
+695	TEXT	 want to 
+696	TEXT	 going to 
+697	TEXT	 need to 
+698	TEXT	 have to 
+699	TEXT	 have a 
+700	TEXT	 will be 
+701	TEXT	 can be 
+702	TEXT	 check 
+703	TEXT	 fix 
+704	TEXT	 bug 
+705	TEXT	 error 
+706	TEXT	 issue 
+707	TEXT	 issues 
+708	TEXT	 notes 
+709	TEXT	 note 
+710	TEXT	 todo 
+711	TEXT	 meeting 
+712	TEXT	 call 
+713	TEXT	 email 
+714	TEXT	 read 
+715	TEXT	 write 
+716	TEXT	 writing 
+717	TEXT	 review 
+718	TEXT	 reviewing 
+719	TEXT	 planning 
+720	TEXT	 plan 
+721	TEXT	 research 
+722	TEXT	 learn 
+723	TEXT	 learning 
+724	TEXT	 study 
+725	TEXT	 studying 
+726	TEXT	 project 
+727	TEXT	 task 
+728	TEXT	 tasks 
+729	TEXT	 work 
+730	TEXT	 working 
+731	TEXT	 testing 
+732	TEXT	 deploy 
+733	TEXT	 deploying 
+734	TEXT	 config 
+735	TEXT	 configuration 
+736	TEXT	 setup 
+737	TEXT	 setting up 
+738	TEXT	 install 
+739	TEXT	 update 
+740	TEXT	 backup 
+741	TEXT	 restore 
+742	TEXT	 debug 
+743	TEXT	 debugging 
+744	TEXT	 refactor 
+745	TEXT	 refactoring 
+746	TEXT	 feature 
+747	TEXT	 release 
+748	TEXT	 merge 
+749	TEXT	 commit 
+750	TEXT	 draft 
+751	TEXT	 final 
+752	TEXT	 idea 
+753	TEXT	 ideas 
+754	TEXT	 thinking 
+755	TEXT	 reading 
+756	TEXT	 watching 
+757	TEXT	 video 
+758	TEXT	 videos 
+759	TEXT	 music 
+760	TEXT	 lunch 
+761	TEXT	 dinner 
+762	TEXT	 breakfast 
+763	TEXT	 coffee 
+764	TEXT	 walk 
+765	TEXT	 gym 
+766	TEXT	 sleep 
+767	TEXT	 shopping 
+768	TEXT	 cleaning 
+769	TEXT	 cooking 
+770	TEXT	 Googling
+771	TEXT	Google AI Mode
+772	TEXT	Claude
+773	TEXT	Search on Youtube
+774	TEXT	Diary
+775	TEXT	Commentary
+

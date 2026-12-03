@@ -292,3 +292,5 @@ has_ascii_run4:
         xor     eax, eax
         ret
 
+
+

@@ -31,6 +31,8 @@ show_tail:
         mov     edi, 10
         call    out_ch
 .Lst_open:
+        cmp     qword ptr [rip+sess_mode], 3
+        je      .Lst_v4
         cmp     qword ptr [rip+sess_mode], 0
         jne     .Lst_csv_open
 
@@ -150,6 +152,11 @@ show_tail:
         mov     rdi, rbx
         mov     rsi, r12
         syscall
+        jmp     .Lst_flush
+
+        # --- LOGK v4 tail ---
+.Lst_v4:
+        call    v4_tail
         jmp     .Lst_flush
 
         # --- CSV tail path (legacy LK_DEFAULT_EXTENSION="csv") ---
@@ -410,3 +417,174 @@ decode_logk2_rec:
         pop     r12
         pop     rbx
         ret
+
+
+
+# ---------------------------------------------------------------------
+# v4_tail(): last tail_lines rows (max 16) of the open v4 session file
+# ---------------------------------------------------------------------
+        .equ V4T_SLOT, 8192
+        .section .bss
+        .balign 16
+v4t_ring:       .skip 16*V4T_SLOT
+v4t_n:          .skip 8
+        .text
+v4_tail:
+        push    rbx
+        push    rbp
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        mov     eax, SYS_open
+        lea     rdi, [rip+pathbuf]
+        mov     esi, O_RDONLY|O_CLOEXEC|O_NOFOLLOW
+        xor     edx, edx
+        syscall
+        test    rax, rax
+        js      .Lv4t_ret
+        mov     rbx, rax
+        mov     eax, SYS_fstat
+        mov     rdi, rbx
+        lea     rsi, [rip+main_stat]
+        syscall
+        test    rax, rax
+        js      .Lv4t_close
+        mov     r12, [rip+main_stat+48]     # st_size
+        cmp     r12, V4_HDR_SZ
+        jb      .Lv4t_close
+        mov     eax, SYS_mmap
+        xor     edi, edi
+        mov     rsi, r12
+        mov     edx, PROT_READ
+        mov     r10d, MAP_PRIVATE
+        mov     r8, rbx
+        xor     r9d, r9d
+        syscall
+        push    rax
+        mov     eax, SYS_close
+        mov     rdi, rbx
+        syscall
+        pop     rbx                         # map ptr
+        cmp     rbx, -4095
+        jae     .Lv4t_ret
+        mov     qword ptr [rip+v4t_n], 0
+        mov     rdi, rbx
+        mov     rsi, r12
+        lea     rdx, [rip+v4_tail_cb]
+        call    v4_walk
+        mov     rbp, [rip+v4t_n]
+        mov     rcx, [rip+tail_lines]
+        cmp     rcx, 16
+        jbe     .Lv4t_k1
+        mov     ecx, 16
+.Lv4t_k1:
+        cmp     rbp, rcx
+        cmovb   rcx, rbp
+        mov     r13, rbp
+        sub     r13, rcx                    # first index to print
+.Lv4t_pl:
+        cmp     r13, rbp
+        jae     .Lv4t_unmap
+        mov     rax, r13
+        and     eax, 15
+        imul    rax, rax, V4T_SLOT
+        lea     r14, [rip+v4t_ring]
+        add     r14, rax                    # slot
+        lea     rax, [rbp-1]
+        cmp     r13, rax
+        je      .Lv4t_new
+        lea     rdi, [rip+s_pfx_old]
+        mov     rax, [rip+cfg_dimhist]
+        mov     [rip+pr_dim], rax
+        jmp     .Lv4t_go
+.Lv4t_new:
+        lea     rdi, [rip+s_pfx_new]
+        mov     qword ptr [rip+pr_dim], 0
+.Lv4t_go:
+        call    out_cstr
+        lea     rdi, [rip+tail_rec]
+        mov     rax, [r14]
+        mov     [rdi+MR_TS_KEY], rax
+        mov     eax, [r14+8]                # tag len
+        mov     ecx, [r14+12]               # ctx len
+        mov     edx, [r14+16]               # act len
+        mov     [rdi+MR_TAG_LEN], eax
+        mov     [rdi+MR_CTX_LEN], ecx
+        mov     [rdi+MR_ACT_LEN], edx
+        lea     rsi, [r14+24]
+        mov     [rdi+MR_TAG_PTR], rsi
+        lea     rsi, [rsi+rax+1]
+        mov     [rdi+MR_CTX_PTR], rsi
+        lea     rsi, [rsi+rcx+1]
+        mov     [rdi+MR_ACT_PTR], rsi
+        mov     dword ptr [rdi+MR_FLAGS], 0
+        call    print_rec_csv
+        mov     qword ptr [rip+pr_dim], 0
+        inc     r13
+        jmp     .Lv4t_pl
+.Lv4t_unmap:
+        mov     eax, SYS_munmap
+        mov     rdi, rbx
+        mov     rsi, r12
+        syscall
+        jmp     .Lv4t_ret
+.Lv4t_close:
+        mov     eax, SYS_close
+        mov     rdi, rbx
+        syscall
+.Lv4t_ret:
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
+        pop     rbp
+        pop     rbx
+        ret
+
+# v4_tail_cb(rdi=&v4_row): copy the row into ring slot (n & 15). Preserves callee-saved regs.
+v4_tail_cb:
+        mov     rax, [rip+v4t_n]
+        inc     qword ptr [rip+v4t_n]
+        and     eax, 15
+        imul    rax, rax, V4T_SLOT
+        lea     rdx, [rip+v4t_ring]
+        add     rdx, rax                    # slot
+        mov     rax, [rdi]
+        mov     [rdx], rax
+        mov     rcx, [rdi+16]
+        cmp     rcx, 255
+        jbe     .Lv4tc_t
+        mov     ecx, 255
+.Lv4tc_t:
+        mov     [rdx+8], ecx
+        mov     r8, [rdi+32]
+        cmp     r8, 1024
+        jbe     .Lv4tc_c
+        mov     r8d, 1024
+.Lv4tc_c:
+        mov     [rdx+12], r8d
+        mov     r9, [rdi+48]
+        cmp     r9, V4T_SLOT-24-255-1024-8
+        jbe     .Lv4tc_a
+        mov     r9d, V4T_SLOT-24-255-1024-8
+.Lv4tc_a:
+        mov     [rdx+16], r9d
+        mov     r10, rdi
+        lea     rdi, [rdx+24]
+        mov     rsi, [r10+8]
+        rep movsb                           # tag (rcx)
+        mov     byte ptr [rdi], 0
+        inc     rdi
+        mov     rsi, [r10+24]
+        mov     rcx, r8
+        rep movsb                           # ctx
+        mov     byte ptr [rdi], 0
+        inc     rdi
+        mov     rsi, [r10+40]
+        mov     rcx, r9
+        rep movsb                           # act
+        mov     byte ptr [rdi], 0
+        xor     eax, eax
+        ret
+

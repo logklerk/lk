@@ -22,6 +22,8 @@
         .equ SYS_getdents64,    217
         .equ SYS_clock_gettime, 228
         .equ SYS_pipe2,         293
+        .equ SYS_pwrite64,      18
+        .equ SYS_flock,         73
 
 # ---------- open() / mmap() flags ----------
         .equ O_RDONLY,      0x0
@@ -94,3 +96,5 @@ lkmod_n_\mod:  .asciz "\mod"
 lkmod_v_\mod:  .asciz "\ver"
         .text
         .endm
+
+
