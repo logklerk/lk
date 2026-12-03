@@ -8,13 +8,11 @@ pub const DateTime = struct {
     minute: u8,
     second: u8,
 
-    /// Compact packed YYYYMMDD uint32 (e.g., 20261203)
     pub fn yyyymmdd(self: DateTime) u32 {
         const y: u32 = @intCast(@max(0, self.year));
         return y * 10000 + @as(u32, self.month) * 100 + @as(u32, self.day);
     }
 
-    /// Compact 24-bit HHMMSS (e.g., 162509)
     pub fn hhmmss(self: DateTime) u24 {
         return @as(u24, self.hour) * 10000 + @as(u24, self.minute) * 100 + @as(u24, self.second);
     }
@@ -53,7 +51,6 @@ pub const DateTime = struct {
     }
 };
 
-/// Howard Hinnant civil_from_days algorithm (no libc tzdata dependency)
 pub fn fromUnixSeconds(unix_sec: i64, tz_offset: i64) DateTime {
     const adjusted = unix_sec + tz_offset;
     const days = @divFloor(adjusted, 86400);
@@ -84,7 +81,7 @@ pub fn fromUnixSeconds(unix_sec: i64, tz_offset: i64) DateTime {
     };
 }
 
-pub fn now(tz_offset: i64) DateTime {
-    const ts = std.time.timestamp();
-    return fromUnixSeconds(ts, tz_offset);
+pub fn now(io: std.Io, tz_offset: i64) DateTime {
+    const ts = std.Io.Clock.real.now(io);
+    return fromUnixSeconds(ts.toSeconds(), tz_offset);
 }

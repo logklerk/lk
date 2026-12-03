@@ -4,41 +4,28 @@ const std = @import("std");
 /// - 32-byte header:
 ///   [0..8]   Magic: "LOGKLERK"
 ///   [8]      Version: 0x04
-///   [9]      Flags: bit 0 = Xorshift64 stream whitening enabled
+///   [9]      Flags: bit 0 = byte-exact Xorshift64 stream whitening enabled
 ///   [10..12] Header size: 32 (u16 LE)
 ///   [12..16] Initial base date: YYYYMMDD (u32 LE)
 ///   [16..24] Xorshift64 whitening seed (u64 LE)
-///   [24..28] Entry count (u32 LE, updated on close/flush)
+///   [24..28] Entry count (u32 LE)
 ///   [28..32] Reserved (0)
 ///
-/// - Record stream (whitened byte-by-byte with Xorshift64 keystream if flag bit 0 set):
-///   Record opcode / tag byte:
-///   * 0xFF : Define prefix-dictionary rule
-///            [0xFF] [rule_id: u8] [parent_id: u8] [suffix_len: uvarint] [packed_6bit_suffix]
-///   * 0xFE : Date-sync frame (emitted when YYYYMMDD rolls over)
-///            [0xFE] [yyyymmdd: u32 LE]
-///   * 0x00..0xFD : Activity entry referencing prefix rule_id (0 = root/empty prefix)
-///            [rule_id: u8] [hhmmss: u24 LE] [payload_char_len: uvarint] [packed_6bit_payload]
-///
-/// - 6-bit character table (codes 0..61 direct, code 62 = escape + raw u8, code 63 = padding/end):
-///   0..25  -> 'a'..'z'
-///   26..35 -> '0'..'9'
-///   36     -> ' '
-///   37..52 -> 'A','B','C','D','E','F','H','I','L','M','N','O','P','R','S','T'
-///   53     -> 'U'
-///   54..61 -> '.', ',', '-', '_', '/', ':', ''', '('
-///   62     -> ESCAPE (followed by 6-bit high/low or raw byte) -> raw 8-bit escape: 6-bit code 62 followed by 8-bit raw char in bitstream
+/// - Record stream (whitened byte-by-byte via Xorshift64 keystream):
+///   * 0xFE : Date-sync frame: [0xFE] [yyyymmdd: u32 LE]
+///   * 0x01 : Structured entry frame:
+///            [0x01] [hhmmss: u24 LE]
+///            [tag_len: uvarint] [6-bit packed tag]
+///            [desc_len: uvarint] [6-bit packed desc]
+///            [act_len: uvarint] [6-bit packed activity]
 
 pub const MAGIC = "LOGKLERK";
 pub const VERSION_V4: u8 = 0x04;
-pub const VERSION_V2: u8 = 0x02;
 pub const HEADER_SIZE: usize = 32;
 
 pub const FLAG_WHITENED: u8 = 0x01;
-
+pub const OP_ENTRY: u8 = 0x01;
 pub const OP_DATE_SYNC: u8 = 0xFE;
-pub const OP_DICT_DEF: u8 = 0xFF;
-pub const MAX_DICT_RULES: usize = 254; // IDs 0..253 (0 = root empty)
 
 const CHARSET_6BIT: [62]u8 = .{
     'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
@@ -46,46 +33,46 @@ const CHARSET_6BIT: [62]u8 = .{
     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ' ',
     'A', 'B', 'C', 'D', 'E', 'F', 'H', 'I', 'L', 'M', 'N', 'O', 'P',
     'R', 'S', 'T', 'U',
-    '.', ',', '-', '_', '/', ':', ''', '(',
+    '.', ',', '-', '_', '/', ':', '\'', '(',
 };
 
 const REV_TABLE: [256]u8 = blk: {
-    var tbl = [_]u8{62} ** 256;
+    var tbl: [256]u8 = @splat(62);
     for (CHARSET_6BIT, 0..) |ch, idx| {
         tbl[ch] = @intCast(idx);
     }
     break :blk tbl;
 };
 
+/// Byte-exact Xorshift64 keystream generator (chunk-size invariant)
 pub const Xorshift64 = struct {
     state: u64,
+    buf: u64 = 0,
+    avail: u4 = 0,
 
     pub fn init(seed: u64) Xorshift64 {
         return .{ .state = if (seed == 0) 0x9E3779B97F4A7C15 else seed };
     }
 
-    pub fn nextU64(self: *Xorshift64) u64 {
-        var x = self.state;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.state = x;
-        return x;
+    pub fn nextByte(self: *Xorshift64) u8 {
+        if (self.avail == 0) {
+            var x = self.state;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.state = x;
+            self.buf = x;
+            self.avail = 8;
+        }
+        const b: u8 = @truncate(self.buf);
+        self.buf >>= 8;
+        self.avail -= 1;
+        return b;
     }
 
     pub fn apply(self: *Xorshift64, data: []u8) void {
-        var i: usize = 0;
-        while (i + 8 <= data.len) : (i += 8) {
-            const ks = self.nextU64();
-            const chunk = std.mem.readInt(u64, data[i..][0..8], .little);
-            std.mem.writeInt(u64, data[i..][0..8], chunk ^ ks, .little);
-        }
-        if (i < data.len) {
-            var ks = self.nextU64();
-            while (i < data.len) : (i += 1) {
-                data[i] ^= @truncate(ks);
-                ks >>= 8;
-            }
+        for (data) |*b| {
+            b.* ^= self.nextByte();
         }
     }
 };
@@ -151,7 +138,6 @@ pub fn readVarint(buf: []const u8, pos: *usize) !usize {
     return error.UnexpectedEof;
 }
 
-/// Bit-packs input bytes using the 6-bit charset with code 62 + raw 8-bit escape.
 pub fn pack6Bit(input: []const u8, out: []u8) !usize {
     var bit_acc: u32 = 0;
     var bit_count: u5 = 0;
@@ -182,7 +168,6 @@ pub fn pack6Bit(input: []const u8, out: []u8) !usize {
     }
 
     if (bit_count > 0) {
-        // Pad remaining bits with 1s (code 63) so trailing bits are unambiguous
         const pad_mask: u32 = (@as(u32, 0xFF) << bit_count) & 0xFF;
         if (out_idx >= out.len) return error.BufferTooSmall;
         out[out_idx] = @truncate(bit_acc | pad_mask);
@@ -192,7 +177,6 @@ pub fn pack6Bit(input: []const u8, out: []u8) !usize {
     return out_idx;
 }
 
-/// Unpacks `char_count` characters from packed 6-bit stream, advancing `pos` past packed bytes.
 pub fn unpack6Bit(buf: []const u8, pos: *usize, char_count: usize, out: []u8) !usize {
     var bit_acc: u32 = 0;
     var bit_count: u5 = 0;
@@ -231,62 +215,15 @@ pub fn unpack6Bit(buf: []const u8, pos: *usize, char_count: usize, out: []u8) !u
     return written;
 }
 
-/// Prefix dictionary for logk-v4 (IDs 1..253; ID 0 is root empty string)
-pub const PrefixDict = struct {
-    parent: [MAX_DICT_RULES]u8 = [_]u8{0} ** MAX_DICT_RULES,
-    suffix_buf: [MAX_DICT_RULES][64]u8 = undefined,
-    suffix_len: [MAX_DICT_RULES]u8 = [_]u8{0} ** MAX_DICT_RULES,
-    freq: [MAX_DICT_RULES]u16 = [_]u16{0} ** MAX_DICT_RULES,
-    next_id: u8 = 1,
+pub fn writePackedField(buf: []u8, text: []const u8) !usize {
+    var pos: usize = 0;
+    pos += try writeVarint(buf[pos..], text.len);
+    pos += try pack6Bit(text, buf[pos..]);
+    return pos;
+}
 
-    pub fn resolve(self: *const PrefixDict, rule_id: u8, out: []u8) !usize {
-        if (rule_id == 0 or rule_id >= MAX_DICT_RULES) return 0;
-        var chain: [32]u8 = undefined;
-        var depth: usize = 0;
-        var cur = rule_id;
-        while (cur != 0 and cur < MAX_DICT_RULES and depth < chain.len) {
-            chain[depth] = cur;
-            depth += 1;
-            cur = self.parent[cur];
-        }
-        var total: usize = 0;
-        while (depth > 0) {
-            depth -= 1;
-            const id = chain[depth];
-            const slen = self.suffix_len[id];
-            if (total + slen > out.len) return error.BufferTooSmall;
-            @memcpy(out[total .. total + slen], self.suffix_buf[id][0..slen]);
-            total += slen;
-        }
-        return total;
-    }
-
-    pub fn insert(self: *PrefixDict, id: u8, parent_id: u8, suffix: []const u8) void {
-        if (id == 0 or id >= MAX_DICT_RULES) return;
-        const n: u8 = @intCast(@min(suffix.len, 64));
-        self.parent[id] = if (parent_id < MAX_DICT_RULES) parent_id else 0;
-        @memcpy(self.suffix_buf[id][0..n], suffix[0..n]);
-        self.suffix_len[id] = n;
-        if (id >= self.next_id and self.next_id < MAX_DICT_RULES) {
-            self.next_id = id + 1;
-        }
-    }
-
-    /// Finds the longest matching prefix rule in the dictionary.
-    pub fn findLongestMatch(self: *const PrefixDict, text: []const u8) struct { id: u8, matched_len: usize } {
-        var best_id: u8 = 0;
-        var best_len: usize = 0;
-        var resolved: [512]u8 = undefined;
-
-        var id: u8 = 1;
-        while (id < self.next_id) : (id += 1) {
-            if (self.suffix_len[id] == 0) continue;
-            const rlen = self.resolve(id, &resolved) catch continue;
-            if (rlen > best_len and rlen <= text.len and std.mem.eql(u8, resolved[0..rlen], text[0..rlen])) {
-                best_id = id;
-                best_len = rlen;
-            }
-        }
-        return .{ .id = best_id, .matched_len = best_len };
-    }
-};
+pub fn readPackedField(buf: []const u8, pos: *usize, out: []u8) ![]const u8 {
+    const char_len = try readVarint(buf, pos);
+    const written = try unpack6Bit(buf, pos, char_len, out);
+    return out[0..written];
+}

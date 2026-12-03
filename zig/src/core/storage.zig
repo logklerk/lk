@@ -4,35 +4,37 @@ const time = @import("time.zig");
 const codec = @import("codec.zig");
 
 pub const SessionWriter = struct {
-    file: std.fs.File,
+    io: std.Io,
+    file: std.Io.File,
+    offset: u64 = 0,
     path_buf: [config.MAX_PATH]u8 = undefined,
     path_len: usize = 0,
     header: codec.HeaderV4,
     current_date: u32,
     rng: codec.Xorshift64,
-    dict: codec.PrefixDict = .{},
-    last_prefix_cand: [64]u8 = undefined,
-    last_prefix_len: usize = 0,
 
-    pub fn openSession(cfg: *const config.Config) !SessionWriter {
-        const dt = time.now(cfg.tz_offset);
+    pub fn openSession(io: std.Io, cfg: *const config.Config) !SessionWriter {
+        const dt = time.now(io, cfg.tz_offset);
         const ymd = dt.yyyymmdd();
         const dir = cfg.getLogDir();
 
-        std.fs.cwd().makePath(dir) catch {};
+        std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+
+        var ts_buf: [14]u8 = undefined;
+        const ts_compact = dt.formatCompact(&ts_buf);
 
         var path_buf: [config.MAX_PATH]u8 = undefined;
         var path_len: usize = 0;
         var seq: usize = 0;
-        var file: ?std.fs.File = null;
+        var file: ?std.Io.File = null;
 
         while (seq < 10000) : (seq += 1) {
             const candidate = if (seq == 0)
-                try std.fmt.bufPrint(&path_buf, "{s}/{d:0>8}.logk", .{ dir, ymd })
+                try std.fmt.bufPrint(&path_buf, "{s}/{s}.logk", .{ dir, ts_compact })
             else
-                try std.fmt.bufPrint(&path_buf, "{s}/{d:0>8}_{d}.logk", .{ dir, ymd, seq });
+                try std.fmt.bufPrint(&path_buf, "{s}/{s}_{d}.logk", .{ dir, ts_compact, seq });
 
-            if (std.fs.cwd().createFile(candidate, .{ .exclusive = true, .read = true })) |f| {
+            if (std.Io.Dir.cwd().createFile(io, candidate, .{ .exclusive = true, .read = true })) |f| {
                 file = f;
                 path_len = candidate.len;
                 break;
@@ -45,7 +47,7 @@ pub const SessionWriter = struct {
         const f = file orelse return error.SessionCollisionExhausted;
 
         var seed_bytes: [8]u8 = undefined;
-        std.crypto.random.bytes(&seed_bytes);
+        io.random(&seed_bytes);
         const seed = std.mem.readInt(u64, &seed_bytes, .little);
 
         const hdr = codec.HeaderV4{
@@ -57,10 +59,12 @@ pub const SessionWriter = struct {
 
         var raw_hdr: [codec.HEADER_SIZE]u8 = undefined;
         hdr.encode(&raw_hdr);
-        try f.writeAll(&raw_hdr);
+        try f.writePositionalAll(io, &raw_hdr, 0);
 
         var writer = SessionWriter{
+            .io = io,
             .file = f,
+            .offset = codec.HEADER_SIZE,
             .path_len = path_len,
             .header = hdr,
             .current_date = ymd,
@@ -78,59 +82,11 @@ pub const SessionWriter = struct {
         if ((self.header.flags & codec.FLAG_WHITENED) != 0) {
             self.rng.apply(bytes);
         }
-        try self.file.writeAll(bytes);
+        try self.file.writePositionalAll(self.io, bytes, self.offset);
+        self.offset += bytes.len;
     }
 
-    /// Extract a reusable prefix token (e.g., "[tag] " or first word + space)
-    fn extractPrefixCandidate(text: []const u8) []const u8 {
-        if (text.len < 4) return "";
-        if (text[0] == '[') {
-            if (std.mem.indexOfScalar(u8, text, ']')) |close_idx| {
-                const end = @min(text.len, close_idx + 2);
-                if (end <= 64) return text[0..end];
-            }
-        }
-        if (std.mem.indexOfScalar(u8, text, ' ')) |sp| {
-            const end = sp + 1;
-            if (end >= 3 and end <= 32 and end < text.len) {
-                return text[0..end];
-            }
-        }
-        return "";
-    }
-
-    fn maybeEmitDictRule(self: *SessionWriter, text: []const u8) !void {
-        if (self.dict.next_id >= codec.MAX_DICT_RULES) return;
-        const cand = extractPrefixCandidate(text);
-        if (cand.len == 0) return;
-
-        // Only promote a prefix once seen twice in a row (avoids one-off dictionary bloat)
-        if (self.last_prefix_len == cand.len and std.mem.eql(u8, self.last_prefix_cand[0..self.last_prefix_len], cand)) {
-            const existing = self.dict.findLongestMatch(cand);
-            if (existing.matched_len < cand.len) {
-                const new_id = self.dict.next_id;
-                const parent_id = existing.id;
-                const suffix = cand[existing.matched_len..];
-
-                self.dict.insert(new_id, parent_id, suffix);
-
-                var rec: [160]u8 = undefined;
-                rec[0] = codec.OP_DICT_DEF;
-                rec[1] = new_id;
-                rec[2] = parent_id;
-                var pos: usize = 3;
-                pos += try codec.writeVarint(rec[pos..], suffix.len);
-                pos += try codec.pack6Bit(suffix, rec[pos..]);
-                try self.writeWhitened(rec[0..pos]);
-            }
-            self.last_prefix_len = 0;
-        } else {
-            @memcpy(self.last_prefix_cand[0..cand.len], cand);
-            self.last_prefix_len = cand.len;
-        }
-    }
-
-    pub fn appendEntry(self: *SessionWriter, dt: time.DateTime, raw_text: []const u8) !void {
+    pub fn appendStructured(self: *SessionWriter, dt: time.DateTime, tag: []const u8, tag_desc: []const u8, raw_text: []const u8) !void {
         const text = if (raw_text.len > config.MAX_LINE - 1) raw_text[0 .. config.MAX_LINE - 1] else raw_text;
         if (text.len == 0) return;
 
@@ -143,32 +99,29 @@ pub const SessionWriter = struct {
             self.current_date = ymd;
         }
 
-        try self.maybeEmitDictRule(text);
-
-        const match = self.dict.findLongestMatch(text);
-        const remainder = text[match.matched_len..];
-
-        var rec: [4096]u8 = undefined;
-        rec[0] = match.id;
+        var rec: [4608]u8 = undefined;
+        rec[0] = codec.OP_ENTRY;
         const hms: u24 = dt.hhmmss();
         std.mem.writeInt(u24, rec[1..4], hms, .little);
 
         var pos: usize = 4;
-        pos += try codec.writeVarint(rec[pos..], remainder.len);
-        pos += try codec.pack6Bit(remainder, rec[pos..]);
+        pos += try codec.writePackedField(rec[pos..], tag);
+        pos += try codec.writePackedField(rec[pos..], tag_desc);
+        pos += try codec.writePackedField(rec[pos..], text);
 
         try self.writeWhitened(rec[0..pos]);
         self.header.entry_count += 1;
+        try self.flushHeader();
     }
 
     pub fn flushHeader(self: *SessionWriter) !void {
         var raw_hdr: [codec.HEADER_SIZE]u8 = undefined;
         self.header.encode(&raw_hdr);
-        try self.file.pwriteAll(&raw_hdr, 0);
+        try self.file.writePositionalAll(self.io, &raw_hdr, 0);
     }
 
     pub fn close(self: *SessionWriter) void {
         self.flushHeader() catch {};
-        self.file.close();
+        self.file.close(self.io);
     }
 };

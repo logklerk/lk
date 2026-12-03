@@ -1,15 +1,18 @@
 const std = @import("std");
-const time = @import("time.zig");
-const codec = @import("codec.zig");
+const config = @import("../core/config.zig");
+const time = @import("../core/time.zig");
+const codec = @import("../core/codec.zig");
 
 pub const LogEntry = struct {
     dt: time.DateTime,
+    tag: []const u8,
+    tag_desc: []const u8,
     text: []const u8,
 };
 
 pub const OutputFormat = enum {
+    csv_raw,
     table,
-    csv,
     tsv,
     md,
 };
@@ -19,7 +22,7 @@ pub const QueryFilter = struct {
     ignore_case: bool = true,
     from_date: ?u32 = null,
     to_date: ?u32 = null,
-    format: OutputFormat = .table,
+    format: OutputFormat = .csv_raw,
     limit: usize = 0,
 };
 
@@ -36,39 +39,48 @@ fn containsMatch(haystack: []const u8, needle: []const u8, ignore_case: bool) bo
     return false;
 }
 
-pub fn printHeader(writer: anytype, fmt: OutputFormat) !void {
+pub fn printHeader(writer: *std.Io.Writer, fmt: OutputFormat) !void {
     switch (fmt) {
-        .csv => try writer.writeAll("timestamp,activity\n"),
-        .tsv => try writer.writeAll("timestamp\tactivity\n"),
-        .md => try writer.writeAll("| Timestamp | Activity |\n|---|---|\n"),
-        .table => {},
+        .csv_raw => {},
+        .table => try writer.writeAll("timestamp,tag,description,activity\n"),
+        .tsv => try writer.writeAll("timestamp\ttag\tdescription\tactivity\n"),
+        .md => try writer.writeAll("| Timestamp | Tag | Description | Activity |\n|---|---|---|---|\n"),
     }
 }
 
-pub fn printEntry(writer: anytype, entry: LogEntry, fmt: OutputFormat) !void {
-    var ts_buf: [19]u8 = undefined;
-    const ts = entry.dt.formatIso(&ts_buf);
+fn writeCsvQuoted(writer: *std.Io.Writer, s: []const u8) !void {
+    try writer.writeByte('"');
+    for (s) |c| {
+        if (c == '"') {
+            try writer.writeAll("\"\"");
+        } else {
+            try writer.writeByte(c);
+        }
+    }
+    try writer.writeByte('"');
+}
+
+pub fn printEntry(writer: *std.Io.Writer, entry: LogEntry, fmt: OutputFormat) !void {
+    var ts_compact_buf: [14]u8 = undefined;
+    const ts_compact = entry.dt.formatCompact(&ts_compact_buf);
+
+    var ts_iso_buf: [19]u8 = undefined;
+    const ts_iso = entry.dt.formatIso(&ts_iso_buf);
 
     switch (fmt) {
-        .table => try writer.print("[{s}] {s}\n", .{ ts, entry.text }),
-        .tsv => try writer.print("{s}\t{s}\n", .{ ts, entry.text }),
-        .md => try writer.print("| {s} | {s} |\n", .{ ts, entry.text }),
-        .csv => {
-            try writer.print("{s},\"", .{ts});
-            for (entry.text) |c| {
-                if (c == '"') {
-                    try writer.writeAll("\"\"");
-                } else {
-                    try writer.writeByte(c);
-                }
-            }
-            try writer.writeAll("\"\n");
+        .csv_raw, .table => {
+            try writer.print("{s},{s},", .{ ts_compact, entry.tag });
+            try writeCsvQuoted(writer, entry.tag_desc);
+            try writer.writeByte(',');
+            try writeCsvQuoted(writer, entry.text);
+            try writer.writeByte('\n');
         },
+        .tsv => try writer.print("{s}\t{s}\t{s}\t{s}\n", .{ ts_iso, entry.tag, entry.tag_desc, entry.text }),
+        .md => try writer.print("| {s} | {s} | {s} | {s} |\n", .{ ts_iso, entry.tag, entry.tag_desc, entry.text }),
     }
 }
 
-/// Decodes a `logk-v4` file buffer and streams matching entries to `writer`.
-pub fn processBufferV4(allocator: std.mem.Allocator, raw_file: []const u8, filter: QueryFilter, writer: anytype, match_count: *usize) !void {
+pub fn processBufferV4(allocator: std.mem.Allocator, raw_file: []const u8, filter: QueryFilter, writer: *std.Io.Writer, match_count: *usize) !void {
     const hdr = try codec.HeaderV4.decode(raw_file);
     if (raw_file.len <= codec.HEADER_SIZE) return;
 
@@ -80,12 +92,12 @@ pub fn processBufferV4(allocator: std.mem.Allocator, raw_file: []const u8, filte
         rng.apply(payload);
     }
 
-    var dict = codec.PrefixDict{};
     var cur_date = hdr.base_date;
     var pos: usize = 0;
 
-    var line_buf: [4096]u8 = undefined;
-    var suffix_buf: [256]u8 = undefined;
+    var tag_buf: [128]u8 = undefined;
+    var desc_buf: [256]u8 = undefined;
+    var act_buf: [4096]u8 = undefined;
 
     while (pos < payload.len) {
         if (filter.limit > 0 and match_count.* >= filter.limit) break;
@@ -100,26 +112,14 @@ pub fn processBufferV4(allocator: std.mem.Allocator, raw_file: []const u8, filte
             continue;
         }
 
-        if (op == codec.OP_DICT_DEF) {
-            if (pos + 2 > payload.len) break;
-            const rule_id = payload[pos];
-            const parent_id = payload[pos + 1];
-            pos += 2;
-            const slen = codec.readVarint(payload, &pos) catch break;
-            const unpacked = codec.unpack6Bit(payload, &pos, slen, &suffix_buf) catch break;
-            dict.insert(rule_id, parent_id, suffix_buf[0..unpacked]);
-            continue;
-        }
-
-        // Activity record: op == rule_id (0..253)
+        if (op != codec.OP_ENTRY) break;
         if (pos + 3 > payload.len) break;
         const hms = std.mem.readInt(u24, payload[pos..][0..3], .little);
         pos += 3;
 
-        const rem_len = codec.readVarint(payload, &pos) catch break;
-        const prefix_len = dict.resolve(op, &line_buf) catch 0;
-        const rem_unpacked = codec.unpack6Bit(payload, &pos, rem_len, line_buf[prefix_len..]) catch break;
-        const total_len = prefix_len + rem_unpacked;
+        const tag = codec.readPackedField(payload, &pos, &tag_buf) catch break;
+        const desc = codec.readPackedField(payload, &pos, &desc_buf) catch break;
+        const act = codec.readPackedField(payload, &pos, &act_buf) catch break;
 
         if (filter.from_date) |fd| {
             if (cur_date < fd) continue;
@@ -128,70 +128,17 @@ pub fn processBufferV4(allocator: std.mem.Allocator, raw_file: []const u8, filte
             if (cur_date > td) continue;
         }
 
-        const text = line_buf[0..total_len];
         if (filter.pattern) |pat| {
-            if (!containsMatch(text, pat, filter.ignore_case)) continue;
+            const m_act = containsMatch(act, pat, filter.ignore_case);
+            const m_tag = containsMatch(tag, pat, filter.ignore_case);
+            const m_desc = containsMatch(desc, pat, filter.ignore_case);
+            if (!m_act and !m_tag and !m_desc) continue;
         }
 
         const entry = LogEntry{
             .dt = time.DateTime.fromParts(cur_date, hms),
-            .text = text,
-        };
-        try printEntry(writer, entry, filter.format);
-        match_count.* += 1;
-    }
-}
-
-/// Also decodes plain `.csv` files for unified `lkc` / `lks` querying
-pub fn processBufferCsv(raw_file: []const u8, filter: QueryFilter, writer: anytype, match_count: *usize) !void {
-    var lines = std.mem.splitScalar(u8, raw_file, '\n');
-    var first = true;
-    while (lines.next()) |raw_line| {
-        if (filter.limit > 0 and match_count.* >= filter.limit) break;
-        const line = std.mem.trimRight(u8, raw_line, "\r");
-        if (line.len == 0) continue;
-        if (first) {
-            first = false;
-            if (std.mem.startsWith(u8, line, "timestamp,") or std.mem.startsWith(u8, line, "date,")) continue;
-        }
-
-        const comma = std.mem.indexOfScalar(u8, line, ',') orelse continue;
-        const ts_str = line[0..comma];
-        var act = line[comma + 1 ..];
-        if (act.len >= 2 and act[0] == '"' and act[act.len - 1] == '"') {
-            act = act[1 .. act.len - 1];
-        }
-
-        if (filter.pattern) |pat| {
-            if (!containsMatch(act, pat, filter.ignore_case)) continue;
-        }
-
-        // Parse YYYY-MM-DD HH:MM:SS or YYYYMMDDHHMMSS
-        var ymd: u32 = 0;
-        var hms: u24 = 0;
-        if (ts_str.len >= 19 and ts_str[4] == '-') {
-            const y = std.fmt.parseInt(u32, ts_str[0..4], 10) catch 0;
-            const m = std.fmt.parseInt(u32, ts_str[5..7], 10) catch 0;
-            const d = std.fmt.parseInt(u32, ts_str[8..10], 10) catch 0;
-            const hh = std.fmt.parseInt(u24, ts_str[11..13], 10) catch 0;
-            const mm = std.fmt.parseInt(u24, ts_str[14..16], 10) catch 0;
-            const ss = std.fmt.parseInt(u24, ts_str[17..19], 10) catch 0;
-            ymd = y * 10000 + m * 100 + d;
-            hms = hh * 10000 + mm * 100 + ss;
-        } else if (ts_str.len >= 14) {
-            ymd = std.fmt.parseInt(u32, ts_str[0..8], 10) catch 0;
-            hms = std.fmt.parseInt(u24, ts_str[8..14], 10) catch 0;
-        }
-
-        if (filter.from_date) |fd| {
-            if (ymd != 0 and ymd < fd) continue;
-        }
-        if (filter.to_date) |td| {
-            if (ymd != 0 and ymd > td) continue;
-        }
-
-        const entry = LogEntry{
-            .dt = time.DateTime.fromParts(ymd, hms),
+            .tag = tag,
+            .tag_desc = desc,
             .text = act,
         };
         try printEntry(writer, entry, filter.format);
@@ -199,37 +146,37 @@ pub fn processBufferCsv(raw_file: []const u8, filter: QueryFilter, writer: anyty
     }
 }
 
-pub fn runQuery(allocator: std.mem.Allocator, cfg: *const config.Config, targets: []const []const u8, filter: QueryFilter) !usize {
-    const stdout = std.io.getStdOut().writer();
-    var bw = std.io.bufferedWriter(stdout);
-    const out = bw.writer();
+pub fn runQuery(allocator: std.mem.Allocator, io: std.Io, cfg: *const config.Config, targets: []const []const u8, filter: QueryFilter) !usize {
+    var out_buf: [8192]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(io, &out_buf);
+    const out = &stdout_writer.interface;
 
     try printHeader(out, filter.format);
     var matches: usize = 0;
 
     if (targets.len > 0) {
         for (targets) |path| {
-            try processPath(allocator, path, filter, out, &matches);
+            try processPath(allocator, io, path, filter, out, &matches);
         }
     } else {
         const log_dir = cfg.getLogDir();
-        var dir = std.fs.cwd().openDir(log_dir, .{ .iterate = true }) catch {
-            try bw.flush();
+        var dir = std.Io.Dir.cwd().openDir(io, log_dir, .{ .iterate = true }) catch {
+            try out.flush();
             return 0;
         };
-        defer dir.close();
+        defer dir.close(io);
 
-        var names = std.ArrayList([]u8).init(allocator);
+        var names: std.ArrayList([]u8) = .empty;
         defer {
             for (names.items) |n| allocator.free(n);
-            names.deinit();
+            names.deinit(allocator);
         }
 
         var it = dir.iterate();
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .file) continue;
             if (std.mem.endsWith(u8, entry.name, ".logk")) {
-                try names.append(try allocator.dupe(u8, entry.name));
+                try names.append(allocator, try allocator.dupe(u8, entry.name));
             }
         }
 
@@ -242,24 +189,19 @@ pub fn runQuery(allocator: std.mem.Allocator, cfg: *const config.Config, targets
         var path_buf: [512]u8 = undefined;
         for (names.items) |name| {
             const full = try std.fmt.bufPrint(&path_buf, "{s}/{s}", .{ log_dir, name });
-            try processPath(allocator, full, filter, out, &matches);
+            try processPath(allocator, io, full, filter, out, &matches);
         }
     }
 
-    try bw.flush();
+    try out.flush();
     return matches;
 }
 
-fn processPath(allocator: std.mem.Allocator, path: []const u8, filter: QueryFilter, writer: anytype, matches: *usize) !void {
-    const file = std.fs.cwd().openFile(path, .{}) catch return;
-    defer file.close();
-
-    const data = file.readToEndAlloc(allocator, 256 * 1024 * 1024) catch return;
+fn processPath(allocator: std.mem.Allocator, io: std.Io, path: []const u8, filter: QueryFilter, writer: *std.Io.Writer, matches: *usize) !void {
+    const data = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(256 * 1024 * 1024)) catch return;
     defer allocator.free(data);
 
     if (data.len >= codec.HEADER_SIZE and std.mem.eql(u8, data[0..8], codec.MAGIC) and data[8] == codec.VERSION_V4) {
         try processBufferV4(allocator, data, filter, writer, matches);
-    } else if (std.mem.endsWith(u8, path, ".csv")) {
-        try processBufferCsv(data, filter, writer, matches);
     }
 }
