@@ -6,7 +6,7 @@ out_flush:
         test    rdx, rdx
         jz      .Lof_d
         mov     qword ptr [rip+out_pos], 0
-        mov     edi, 1
+        mov     rdi, [rip+out_fd]
         lea     rsi, [rip+outbuf]
         call    write_all
 .Lof_d:
@@ -386,6 +386,5 @@ csv_qfield:
         lea     r9, [rsi+rcx]
         mov     r11d, 1
         jmp     .Lcf_go
-
 
 

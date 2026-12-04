@@ -253,7 +253,7 @@ lks_load_file:
         jz      .Lllf_err
         mov     byte ptr [rax], 0
         lea     rdi, [rip+pbuf2]
-        call    map_file_priv
+        call    lk_map_any
         test    rax, rax
         jz      .Lllf_err
         push    rax
@@ -816,6 +816,5 @@ cmd_lks:
         pop     r12
         pop     rbx
         ret
-
 
 

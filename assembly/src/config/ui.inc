@@ -3,7 +3,7 @@
 banner_art:
         .incbin "assets/banner.txt"
         .equ banner_art_len, . - banner_art
-s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.2.0 |\n"
+s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.3.0 |\n"
         .equ s_ban1_len, . - s_ban1
 s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget' |\n"
         .equ s_ban2_len, . - s_ban2
@@ -41,7 +41,7 @@ s_clr:          .ascii "\033[H\033[2J\033[3J"
         .equ s_clr_len, . - s_clr
 m_usage:
 s_verline:
-        .ascii "LogKlerk asm v0.2.0\n"
+        .ascii "LogKlerk asm v0.3.0\n"
         .equ s_verline_len, . - s_verline
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"
@@ -49,12 +49,18 @@ s_verline:
         .ascii "  lk lks <newest|oldest> [periode] [filter...]     cari di semua log (lksn/lkso)\n"
         .ascii "  lk lkset taxonomy k=\"V\"      tambah/ubah taxonomy di lk.conf\n"
         .ascii "  lk lkloader <list|refresh|modul true|false|check>   kelola modul\n"
+        .ascii "  lk lkc <file>           baca satu file log tertentu\n"
+        .ascii "  lk lkconvert <logk|csv|md|lkcrypt> <csv|md|tsv|logk|lkcrypt> <file|dir> [-d DIR]\n"
+        .ascii "  lk lkmerge <file|dir>... [-d OUT.logk] | -h|-t|-m|-y|-a [logk|csv|md|all]   gabung jadi satu .logk\n"
+        .ascii "  lk lke <conf|taxonomy>  edit lk.conf / taxonomy.conf\n"
+        .ascii "  lk lkcrypt <enc|dec|stream|selftest> ...   .lkcrypt (ChaCha20-Poly1305 + Argon2id)\n"
         .ascii "  clear                   bersihkan layar (+ banner bila LK_KEEP_BANNER)\n"
         .ascii "  lk <perintah...>        jalankan perintah/alias Linux dan catat sbg \"bash\"\n"
         .ascii "  <teks biasa>            kata pertama bukan perintah => hanya dicatat sbg catatan\n"
         .ascii "  lk --version            versi + modul aktif + format LOGK/SD\n"
         .ascii "config: ~/.config/logklerk/lk.conf (default LK_DEFAULT_EXTENSION=\"logk\")\n"
         .ascii "format: LK_LOGK_VERSION=\"4\" menulis LOGK v4 (default \"2\"); baca v1-v4\n"
+        .ascii "file:   LK_CREATION_STYLE=\"session|hourly|daily|monthly|yearly|unified\"  LK_MERGE_NAME=\"merged\"\n"
         .equ m_usage_len, . - m_usage
 s_verlogk:
         .ascii "logk: baca v1-v4, tulis v2 (default) atau v4 (LK_LOGK_VERSION=\"4\"); SD rev 1, h64 "
@@ -90,3 +96,4 @@ m_conf_big: .ascii "[!] lkset: lk.conf terlalu besar\n"
         .equ m_conf_big_len, . - m_conf_big
 m_conf_wr:  .ascii "[!] lkset: gagal menulis lk.conf\n"
         .equ m_conf_wr_len, . - m_conf_wr
+

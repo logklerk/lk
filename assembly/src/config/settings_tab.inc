@@ -16,6 +16,8 @@ setting_tab:
         .quad s_k_dimhist,   2, cfg_dimhist
         .quad s_k_logkver,   1, cfg_logkver
         .quad s_k_lknum,     2, cfg_lknum
+        .quad s_k_style,     0, cfg_style_ptr
+        .quad s_k_mergename, 0, cfg_merge_ptr
         .quad s_k_cdate,     0, col_ptr
         .quad s_k_ctags,     0, col_ptr+8
         .quad s_k_cctx,      0, col_ptr+16

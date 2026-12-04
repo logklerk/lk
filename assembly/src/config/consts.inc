@@ -97,4 +97,3 @@ lkmod_v_\mod:  .asciz "\ver"
         .text
         .endm
 
-

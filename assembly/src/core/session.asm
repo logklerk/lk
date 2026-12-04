@@ -5,7 +5,7 @@ format_name:
         push    rbx
         push    r12
         lea     rdx, [rip+pathbuf+PATHMAX-1]
-        mov     rsi, [rip+name_fmt_ptr]
+        mov     rsi, [rip+eff_fmt_ptr]
         xor     r12d, r12d
 .Lfn_loop:
         mov     al, [rsi]
@@ -167,6 +167,9 @@ ensure_open:
         cmp     qword ptr [rip+fd], 0
         jge     .Leo_ok                     # session file already open
         mov     qword ptr [rip+name_seq], 0
+        mov     qword ptr [rip+eo_exist], 0
+        cmp     qword ptr [rip+cfg_style], 0
+        jne     .Leo_period
 .Leo_try:
         lea     rdi, [rip+pathbuf]
         add     rdi, [rip+dir_len]
@@ -188,6 +191,67 @@ ensure_open:
         cmp     qword ptr [rip+name_seq], 99
         jbe     .Leo_try
         jmp     .Leo_fail
+# period styles (hourly/daily/monthly/yearly/unified): reuse the file of the current period
+.Leo_period:
+.Leo_pt:
+        lea     rdi, [rip+pathbuf]
+        add     rdi, [rip+dir_len]
+        call    format_name
+        test    rax, rax
+        jz      .Leo_fail
+        mov     qword ptr [rip+eo_exist], 0
+        mov     eax, SYS_open
+        lea     rdi, [rip+pathbuf]
+        mov     esi, O_WRONLY|O_CREAT|O_APPEND|O_CLOEXEC|O_NOFOLLOW
+        cmp     qword ptr [rip+wr_mode], 3
+        jne     .Leo_pf
+        mov     esi, 2|O_CREAT|O_CLOEXEC|O_NOFOLLOW      # O_RDWR, no O_APPEND (pwrite header patches)
+.Leo_pf:
+        mov     edx, 0600
+        syscall
+        test    rax, rax
+        js      .Leo_fail
+        mov     r8, rax
+        cmp     qword ptr [rip+wr_mode], 3
+        jne     .Leo_pst
+        mov     eax, SYS_flock
+        mov     rdi, r8
+        mov     esi, 6                      # LOCK_EX|LOCK_NB
+        push    r8
+        syscall
+        pop     r8
+        test    rax, rax
+        jnz     .Leo_pnext
+.Leo_pst:
+        mov     eax, SYS_fstat
+        mov     rdi, r8
+        lea     rsi, [rip+main_stat]
+        push    r8
+        syscall
+        pop     r8
+        cmp     qword ptr [rip+main_stat+48], 0
+        je      .Leo_pgo
+        mov     qword ptr [rip+eo_exist], 1
+        cmp     qword ptr [rip+wr_mode], 3
+        jne     .Leo_pgo
+        mov     edi, r8d
+        push    r8
+        call    v4_reopen
+        pop     r8
+        test    eax, eax
+        jnz     .Leo_pnext
+.Leo_pgo:
+        mov     rax, r8
+        jmp     .Leo_chk
+.Leo_pnext:
+        mov     eax, SYS_close
+        mov     rdi, r8
+        syscall
+        mov     qword ptr [rip+eo_exist], 0
+        inc     qword ptr [rip+name_seq]
+        cmp     qword ptr [rip+name_seq], 99
+        jbe     .Leo_pt
+        jmp     .Leo_fail
 .Leo_chk:
         test    rax, rax
         js      .Leo_fail
@@ -196,6 +260,8 @@ ensure_open:
         mov     [rip+sess_mode], rcx
         mov     qword ptr [rip+md_last_date], 0
         mov     qword ptr [rip+md_last_hh], 0
+        cmp     qword ptr [rip+eo_exist], 0
+        jne     .Leo_setname                # appending to an existing period file: header is already there
         cmp     rcx, 2
         je      .Leo_setname                # .md: headings are written with the first entry
         cmp     rcx, 3
@@ -626,6 +692,5 @@ emit_entry:
         pop     rbp
         pop     rbx
         ret
-
 
 

@@ -37,6 +37,9 @@ v4w_last_t:     .skip 8
 v4_now_t:       .skip 8
 v4_now_tz:      .skip 8
 v4w_flg:        .skip 8                     # bit0 need ctx DEF, bit1 need payload DEF, bit2 use CA payload
+v4_ovr:         .skip 8                     # != 0: row clock is injected (lkmerge/lkconvert)
+v4_ovr_t:       .skip 8
+v4_ovr_tz:      .skip 8
         .section .rodata
 v4w_ctxids:     .byte 0, 2, 3
         .text
@@ -299,6 +302,14 @@ v4_enc_text:
 #           v4_now_tz = minutes east of UTC at this instant
 # ---------------------------------------------------------------------
 v4_now:
+        cmp     qword ptr [rip+v4_ovr], 0
+        je      .Lv4n_real
+        mov     rax, [rip+v4_ovr_t]
+        mov     [rip+v4_now_t], rax
+        mov     rax, [rip+v4_ovr_tz]
+        mov     [rip+v4_now_tz], rax
+        ret
+.Lv4n_real:
         .ifdef V4_TEST                      # test build only: clock injected by the harness
         mov     rax, [rip+v4_test_t]
         mov     [rip+v4_now_t], rax
@@ -832,4 +843,3 @@ v4_emit_row:
         pop     rbp
         pop     rbx
         ret
-

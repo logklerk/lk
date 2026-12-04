@@ -6,6 +6,7 @@ tail_lines: .quad 3
 lkset_tail: .quad 3
 lks_cfg_limit: .quad 100
 cli_flag:   .quad 0
+out_fd:     .quad 1
 exit_code:  .quad 0
 color_on:   .quad 0
 
@@ -50,6 +51,12 @@ cfg_clrscroll: .skip 8
 cfg_dimhist:   .skip 8
 cfg_logkver:   .skip 8
 cfg_lknum:     .skip 8
+cfg_style_ptr: .skip 8
+cfg_merge_ptr: .skip 8
+cfg_style:     .skip 8        # 0 session 1 hourly 2 daily 3 monthly 4 yearly 5 unified
+eff_fmt_ptr:   .skip 8        # name format actually used for session files
+merge_name_ptr:.skip 8
+eo_exist:      .skip 8
 lkl_count:  .skip 8
 lkl_xloaded:.skip 8
 lkl_eused:  .skip 8

@@ -1,7 +1,7 @@
-0	CTX	none
-1	CTX	bash
-2	CTX	lkcommands
-3	CTX	lklktags
+0	CTX	none
+1	CTX	bash
+2	CTX	lkcommands
+3	CTX	lklktags
 16	TEXT	ls
 17	TEXT	cd 
 18	TEXT	git 
@@ -762,4 +762,3 @@
 773	TEXT	Search on Youtube
 774	TEXT	Diary
 775	TEXT	Commentary
-

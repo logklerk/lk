@@ -30,8 +30,10 @@ s_x_logk:       .asciz ".logk"
 s_x_csv:        .asciz ".csv"
 s_x_md:         .asciz ".md"
 s_x_bin:        .asciz ".bin"
+s_x_lkcrypt:    .asciz ".lkcrypt"
+s_md_zero:      .ascii "00:00:00\n"
         .balign 8
-lkc_ext_tab:    .quad s_x_logk, s_x_csv, s_x_md, s_x_bin, 0
+lkc_ext_tab:    .quad s_x_logk, s_x_csv, s_x_md, s_x_bin, s_x_lkcrypt, 0
 s_asc:          .asciz "asc"
 s_desc:         .asciz "desc"
 s_all:          .asciz "all"
@@ -46,7 +48,7 @@ s_7spaces:      .ascii "       "
 s_charset_6bit: .ascii " etaoinshrdlcumwfgypbvkjxqzETAOINSHRDLCUMWFGYPBVKJXQZ012345678"
 
 m_lkc_usage:
-        .ascii "[!] lkc [all|YYYY[MM[DD[hh[mm[ss]]]]]|<from>-<to>] [asc|desc] [-csv|-tsv|-md]\n"
+        .ascii "[!] lkc [all|YYYY[MM[DD[hh[mm[ss]]]]]|<from>-<to>|<file>] [asc|desc] [-csv|-tsv|-md]\n"
         .equ m_lkc_usage_len, . - m_lkc_usage
 m_nodir:
         .ascii "[!] lkc: folder log tidak bisa dibaca\n"
@@ -85,6 +87,10 @@ lkc_hi:         .skip 24
 lkc_lo_key:     .skip 8
 lkc_hi_key:     .skip 8
 file_count:     .skip 8
+lkc_abs:        .skip 8           # 1: lkc_one_file(rdi) is an absolute/explicit path
+lkc_quiet:      .skip 8           # 1: no "[!] path" line (lkconvert)
+lkc_path:       .skip 8
+lkc_md_day:     .skip 8
 lkc_numbuf:     .skip 8
 row_tsbuf:      .skip 24
 lk_statbuf:     .skip 144
@@ -1812,6 +1818,7 @@ lkc_ts_str_to_key:
 decode_mapped_file:
         mov     qword ptr [rip+rec_count], 0
         mov     qword ptr [rip+dec_cursor], 0
+decode_mapped_keep:                         # same, but keeps the rows already in the arenas (lkmerge)
         mov     qword ptr [rip+doc_is_csv], 0
         mov     dword ptr [rip+doc_year], 0
         mov     dword ptr [rip+doc_month], 0
@@ -2231,6 +2238,10 @@ lkc_one_file:
         lea     rdi, [rip+pbuf2]
         lea     rsi, [rip+pathbuf]
         mov     rcx, [rip+dir_len]
+        cmp     qword ptr [rip+lkc_abs], 0
+        je      .Lof2_pfx
+        xor     ecx, ecx
+.Lof2_pfx:
         rep movsb
         mov     rsi, r15
         lea     rdx, [rip+pbuf2+PATHMAX-1]
@@ -2240,7 +2251,7 @@ lkc_one_file:
         mov     byte ptr [rax], 0
 
         lea     rdi, [rip+pbuf2]
-        call    map_file_priv
+        call    lk_map_any
         test    rax, rax
         jz      .Lof2_ret
         mov     rbx, rax                    # map_ptr
@@ -2281,13 +2292,15 @@ lkc_one_file:
         jz      .Lof2_unmap
         add     [rip+lkc_total], rax
 
+        cmp     qword ptr [rip+lkc_quiet], 0
+        jne     .Lof2_nolbl
         lea     rdi, [rip+s_lbl_file]
         call    out_cstr
         lea     rdi, [rip+pbuf2]
         call    out_cstr
         mov     edi, 10
         call    out_ch
-
+.Lof2_nolbl:
         mov     rax, [rip+lkc_fmt]
         cmp     rax, FMT_MD
         je      .Lof2_md
@@ -2410,6 +2423,24 @@ lkc_one_file:
 
         mov     r15, -1                     # current open hour
         xor     r12d, r12d
+        # current day = day of the first printed row (the file header already announced it)
+        mov     qword ptr [rip+lkc_md_day], -1
+        cmp     qword ptr [rip+match_count], 0
+        je      .Lof2_mlp
+        mov     rax, [rip+match_arena_ptr]
+        mov     eax, [rax]
+        cmp     qword ptr [rip+lkc_desc], 0
+        je      .Lof2_mday0
+        mov     rax, [rip+match_count]
+        dec     rax
+        mov     rcx, [rip+match_arena_ptr]
+        mov     eax, [rcx+rax*4]
+.Lof2_mday0:
+        shl     rax, 6
+        add     rax, [rip+rec_arena_ptr]
+        mov     rax, [rax+MR_TS_KEY]
+        shr     rax, 24
+        mov     [rip+lkc_md_day], rax
 .Lof2_mlp:
         cmp     r12, [rip+match_count]
         jae     .Lof2_unmap
@@ -2425,6 +2456,46 @@ lkc_one_file:
         shl     r13, 6
         add     r13, [rip+rec_arena_ptr]
 
+        mov     rax, [r13+MR_TS_KEY]
+        shr     rax, 24
+        cmp     rax, [rip+lkc_md_day]
+        je      .Lof2_sameday
+        mov     [rip+lkc_md_day], rax
+        mov     r15, -1                     # a new day: new outline root + new hour group
+        lea     rsi, [rip+s_md_top]
+        mov     edx, 6
+        call    out_bytes
+        mov     rax, [r13+MR_TS_KEY]
+        mov     rdi, rax
+        shr     rdi, 40
+        and     edi, 0xFFFF
+        mov     rsi, rax
+        shr     rsi, 32
+        and     esi, 0xFF
+        mov     rdx, rax
+        shr     rdx, 24
+        and     edx, 0xFF
+        lea     rcx, [rip+row_tsbuf]
+        call    lkc_fmt_ymd10_buf
+        lea     rsi, [rip+row_tsbuf]
+        mov     edx, 10
+        call    out_bytes
+        lea     rsi, [rip+s_md_top_end]
+        mov     edx, 3
+        call    out_bytes
+        lea     rsi, [rip+s_md_cr_pre]
+        mov     edx, 15
+        call    out_bytes
+        lea     rsi, [rip+row_tsbuf]
+        mov     edx, 10
+        call    out_bytes
+        lea     rsi, [rip+s_md_cr_mid]
+        mov     edx, 5
+        call    out_bytes
+        lea     rsi, [rip+s_md_zero]
+        mov     edx, 9
+        call    out_bytes
+.Lof2_sameday:
         mov     rax, [r13+MR_TS_KEY]
         shr     rax, 16
         and     eax, 0xFF
@@ -2610,6 +2681,8 @@ cmd_lkc:
         mov     qword ptr [rip+lkc_desc], 0
         mov     qword ptr [rip+lkc_total], 0
         mov     qword ptr [rip+lkc_all], 0
+        mov     qword ptr [rip+lkc_path], 0
+        mov     qword ptr [rip+lkc_abs], 0
         mov     qword ptr [rip+lkc_fmt], FMT_CSV
 
 .Lkc_tok:
@@ -2684,7 +2757,17 @@ cmd_lkc:
         jne     .Lkc_usage
         mov     qword ptr [rip+lkc_all], 1
         jmp     .Lkc_tok
+        # a path (contains '/' or has a log extension) = read that one file
 .Lkc_t6:
+        mov     rdi, r12
+        call    lkio_is_path
+        test    eax, eax
+        jz      .Lkc_t6b
+        cmp     qword ptr [rip+lkc_path], 0
+        jne     .Lkc_usage
+        mov     [rip+lkc_path], r12
+        jmp     .Lkc_tok
+.Lkc_t6b:
         cmp     qword ptr [rip+lkc_have], 0
         jne     .Lkc_usage
         cmp     qword ptr [rip+lkc_all], 0
@@ -2700,6 +2783,14 @@ cmd_lkc:
         call    ensure_arenas
         test    rax, rax
         jnz     .Lkc_nomem
+        cmp     qword ptr [rip+lkc_path], 0
+        je      .Lkc_today
+        mov     qword ptr [rip+lkc_abs], 1
+        mov     rdi, [rip+lkc_path]
+        call    lkc_one_file
+        mov     qword ptr [rip+lkc_abs], 0
+        jmp     .Lkc_end
+.Lkc_today:
         call    lkc_default_today
         call    list_dir
         test    rax, rax
@@ -2889,4 +2980,3 @@ v4_msgtab:
         .section .bss
 v4_warned:      .skip 8
         .text
-

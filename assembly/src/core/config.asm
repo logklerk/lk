@@ -386,7 +386,7 @@ validate_settings:
         inc     r9
         jmp     .Lv_c
 .Lv_done:
-        ret
+        jmp     validate_style
 
 read_conf_raw:
         push    rbx
@@ -600,6 +600,8 @@ init_settings:
         mov     qword ptr [rip+cfg_clrscroll], 1
         mov     qword ptr [rip+cfg_dimhist], 0
         mov     qword ptr [rip+cfg_lknum], 1
+        mov     qword ptr [rip+cfg_style_ptr], 0
+        mov     qword ptr [rip+cfg_merge_ptr], 0
         mov     qword ptr [rip+tax_count], 0
         mov     qword ptr [rip+tax_lk_count], 0
         mov     qword ptr [rip+banner_ptr], 0
@@ -629,4 +631,5 @@ init_config:
         mov     rsi, [rip+dir_len]
         call    mkdir_p
         ret
+
 

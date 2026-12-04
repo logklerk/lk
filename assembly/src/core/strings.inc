@@ -67,6 +67,10 @@ kw_tab:
         .long s_lkso,     10
         .long s_clear,    11
         .long s_lkloader, 12
+        .long s_lkconvert, 13
+        .long s_lkmerge,  14
+        .long s_lke,      15
+        .long s_lkcrypt,  16
         .long 0
 
 s_off_false:    .asciz "false"

@@ -1,3 +1,4 @@
+
 write_all:
         push    rbx
         push    r12

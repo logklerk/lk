@@ -30,6 +30,7 @@ getc:
         ret
 
 read_line:
+        call    lkcrypt_forget              # never keep a passphrase between prompts
         cmp     qword ptr [rip+is_tty], 0
         je      read_line_plain
         cmp     qword ptr [rip+out_tty], 0
@@ -234,9 +235,38 @@ handle_line:
         je      .Lhl_lkl
         cmp     ebx, 11
         je      .Lhl_clear
+        cmp     ebx, 13
+        je      .Lhl_n13
+        cmp     ebx, 14
+        je      .Lhl_n14
+        cmp     ebx, 15
+        je      .Lhl_n15
+        cmp     ebx, 16
+        je      .Lhl_n16
         cmp     ebx, 8
         jae     .Lhl_lks
         jmp     .Lhl_plain
+.Lhl_n13:
+        lea     rdi, [rip+s_lkconvert]
+        jmp     .Lhl_gen
+.Lhl_n14:
+        lea     rdi, [rip+s_lkmerge]
+        jmp     .Lhl_gen
+.Lhl_n15:
+        lea     rdi, [rip+s_lke]
+        jmp     .Lhl_gen
+.Lhl_n16:
+        lea     rdi, [rip+s_lkcrypt]
+.Lhl_gen:
+        call    lkl_gate
+        test    rax, rax
+        jz      .Lhl_done0
+        mov     [rip+h_entry], rax
+        EMITL   s_lk, s_commands
+        mov     rdi, r12
+        xor     esi, esi
+        call    qword ptr [rip+h_entry]
+        jmp     .Lhl_done0
 .Lhl_exit:
         EMITL   s_lk, s_commands
         xor     edi, edi
@@ -779,5 +809,4 @@ _start:
         syscall
 .Lst_nohome:
         DIE     m_nohome, m_nohome_len, 1
-
 

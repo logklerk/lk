@@ -587,4 +587,3 @@ v4_tail_cb:
         mov     byte ptr [rdi], 0
         xor     eax, eax
         ret
-

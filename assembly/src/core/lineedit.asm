@@ -641,4 +641,3 @@ le_hist_load:                               # linebuf <- entry le_nav (0 = stash
         mov     [rip+le_cur], rcx
         jmp     le_redraw
 
-

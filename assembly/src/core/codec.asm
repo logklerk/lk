@@ -293,4 +293,3 @@ has_ascii_run4:
         ret
 
 
-
