@@ -28,7 +28,7 @@ lkm_flags:      .ascii "hty\0"              # unused placeholder
 lkm_nosrc:      .asciz "[!] lkmerge: no input files\n"
 lkm_nothing:    .asciz "[!] lkmerge: no rows to merge\n"
 lkm_full:       .asciz "[!] lkmerge: more than 1,048,576 rows or 64 MiB of text in memory; nothing written. Merge in smaller steps (-m / -t / -h)\n"
-lkm_busy:       .asciz "[!] lkmerge: target is the live file of a running session; pick another one with -d: "
+lkm_busy:       .asciz "[!] lkmerge: target is the live file of a running session (LK_CREATION_STYLE=\"unified\" writes the same name: use another LK_MERGE_NAME, or -d): "
 lkm_exists:     .asciz "[!] lkmerge: target exists and is not an input (use -f to replace it): "
 lkm_rm_period:  .asciz "[!] lkmerge: -r is only allowed with explicit inputs or -a (the period modes keep only part of each file)\n"
 lkm_ioerr:      .asciz "[!] lkmerge: could not write the target (nothing was changed): "

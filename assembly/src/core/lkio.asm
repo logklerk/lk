@@ -804,7 +804,10 @@ mrg_sort:
         ret
 
 # mrg_same(rdi=recA ptr, rsi=recB ptr) -> eax 1 if tag, ctx and activity are identical
+# (the timestamp is compared by the caller).  Lengths first, then a byte compare of each field;
+# zero-length fields are equal by definition (no reliance on stale flags from rep cmpsb).
 mrg_same:
+        push    rbx
         mov     eax, [rdi+MR_TAG_LEN]
         cmp     eax, [rsi+MR_TAG_LEN]
         jne     .Lmsm_no
@@ -814,47 +817,51 @@ mrg_same:
         mov     eax, [rdi+MR_ACT_LEN]
         cmp     eax, [rsi+MR_ACT_LEN]
         jne     .Lmsm_no
-        push    rsi
-        push    rdi
-        mov     ecx, [rdi+MR_TAG_LEN]
-        mov     r8, [rdi+MR_TAG_PTR]
-        mov     r9, [rsi+MR_TAG_PTR]
-        mov     rdi, r8
-        mov     rsi, r9
+        mov     rbx, rdi
+        mov     r8, rsi
+        mov     rdi, [rbx+MR_TAG_PTR]
+        mov     rsi, [r8+MR_TAG_PTR]
+        mov     ecx, [rbx+MR_TAG_LEN]
+        call    mrg_bytes_eq
+        test    eax, eax
+        jz      .Lmsm_no
+        mov     rdi, [rbx+MR_CTX_PTR]
+        mov     rsi, [r8+MR_CTX_PTR]
+        mov     ecx, [rbx+MR_CTX_LEN]
+        call    mrg_bytes_eq
+        test    eax, eax
+        jz      .Lmsm_no
+        mov     rdi, [rbx+MR_ACT_PTR]
+        mov     rsi, [r8+MR_ACT_PTR]
+        mov     ecx, [rbx+MR_ACT_LEN]
+        call    mrg_bytes_eq
+        jmp     .Lmsm_r
+.Lmsm_no:
+        xor     eax, eax
+.Lmsm_r:
+        pop     rbx
+        ret
+
+# mrg_bytes_eq(rdi=a, rsi=b, ecx=len) -> eax 1 equal.  Keeps r8 intact.
+mrg_bytes_eq:
+        test    ecx, ecx
+        jz      .Lbe_yes
+        cld
+        mov     r9, r8
         repe cmpsb
-        pop     rdi
-        pop     rsi
-        jne     .Lmsm_no
-        push    rsi
-        push    rdi
-        mov     ecx, [rdi+MR_CTX_LEN]
-        mov     r8, [rdi+MR_CTX_PTR]
-        mov     r9, [rsi+MR_CTX_PTR]
-        mov     rdi, r8
-        mov     rsi, r9
-        repe cmpsb
-        pop     rdi
-        pop     rsi
-        jne     .Lmsm_no
-        push    rsi
-        push    rdi
-        mov     ecx, [rdi+MR_ACT_LEN]
-        mov     r8, [rdi+MR_ACT_PTR]
-        mov     r9, [rsi+MR_ACT_PTR]
-        mov     rdi, r8
-        mov     rsi, r9
-        repe cmpsb
-        pop     rdi
-        pop     rsi
-        jne     .Lmsm_no
+        mov     r8, r9
+        jne     .Lbe_no
+.Lbe_yes:
         mov     eax, 1
         ret
-.Lmsm_no:
+.Lbe_no:
         xor     eax, eax
         ret
 
-# mrg_dedupe(rdi=n) -> rax = new n.  Identical rows (same second, tag, ctx, activity) that come from
-# DIFFERENT files are one row; identical rows inside one file are all kept (multiset union).
+# mrg_dedupe(rdi=n) -> rax = new n.  The match arena is sorted by time.  A row is a duplicate when
+# an earlier kept row has the SAME second (the whole ts key), the same tag, the same context and the
+# same activity text byte for byte - wherever it comes from (another file or the same file).
+# Rows that differ in even one second are different rows.  Compaction is in place (write <= read).
 mrg_dedupe:
         push    rbx
         push    rbp
@@ -865,133 +872,47 @@ mrg_dedupe:
         sub     rsp, 24
         mov     [rsp], rdi                  # n
         mov     r12, [rip+match_arena_ptr]
-        xor     r13d, r13d                  # read position a
+        xor     r13d, r13d                  # read position
         xor     r14d, r14d                  # write position
-.Lmd_run:
+        xor     ebx, ebx                    # first kept slot of the current same-second run
+        mov     r15, -1                     # ts key of the current run
+.Lmd_row:
         cmp     r13, [rsp]
         jae     .Lmd_done
         mov     eax, [r12+r13*4]
         shl     rax, 6
         add     rax, [rip+rec_arena_ptr]
-        mov     r15, [rax+MR_TS_KEY]
-        mov     rbx, r13                    # b = end of run
-.Lmd_end:
-        inc     rbx
-        cmp     rbx, [rsp]
-        jae     .Lmd_e2
-        mov     eax, [r12+rbx*4]
+        mov     [rsp+8], rax                # candidate record
+        mov     rax, [rax+MR_TS_KEY]
+        cmp     rax, r15
+        je      .Lmd_same_run
+        mov     r15, rax
+        mov     rbx, r14                    # new second: nothing kept in it yet
+.Lmd_same_run:
+        mov     rbp, rbx
+.Lmd_cmp:
+        cmp     rbp, r14
+        jae     .Lmd_keep
+        mov     eax, [r12+rbp*4]
         shl     rax, 6
         add     rax, [rip+rec_arena_ptr]
-        cmp     [rax+MR_TS_KEY], r15
-        je      .Lmd_end
-.Lmd_e2:
-        mov     rax, rbx
-        sub     rax, r13
-        cmp     rax, 1
-        je      .Lmd_copy1
-        cmp     rax, 512
-        jbe     .Lmd_proc
-.Lmd_copyall:
-        mov     rcx, r13
-.Lmd_ca:
-        cmp     rcx, rbx
-        jae     .Lmd_next
-        mov     eax, [r12+rcx*4]
-        mov     [r12+r14*4], eax
-        inc     r14
-        inc     rcx
-        jmp     .Lmd_ca
-.Lmd_copy1:
+        mov     rdi, rax
+        mov     rsi, [rsp+8]
+        call    mrg_same
+        test    eax, eax
+        jnz     .Lmd_drop
+        inc     rbp
+        jmp     .Lmd_cmp
+.Lmd_keep:
         mov     eax, [r12+r13*4]
         mov     [r12+r14*4], eax
         inc     r14
-        jmp     .Lmd_next
-.Lmd_proc:
-        # copy the run out of the way (the in-place compaction must not clobber it)
-        mov     r15, rbx
-        sub     r15, r13                    # len
-        lea     rdi, [rip+mrg_run]
-        lea     rsi, [r12+r13*4]
-        mov     rcx, r15
-        rep movsd
-        mov     [rsp+8], r14                # start of this run in the output
-        xor     ebp, ebp                    # jj
-.Lmd_j:
-        cmp     rbp, r15
-        jae     .Lmd_next
-        lea     rax, [rip+mrg_run]
-        mov     eax, [rax+rbp*4]
-        mov     [rsp+16], rax
-        shl     rax, 6
-        add     rax, [rip+rec_arena_ptr]
-        mov     r10, rax                    # rec j
-        mov     r8d, [r10+MR_FLAGS]         # source of j
-        xor     r9d, r9d                    # occ: identical rows from the same source before j
-        xor     ecx, ecx
-.Lmd_occ:
-        cmp     rcx, rbp
-        jae     .Lmd_occd
-        lea     rax, [rip+mrg_run]
-        mov     eax, [rax+rcx*4]
-        shl     rax, 6
-        add     rax, [rip+rec_arena_ptr]
-        cmp     [rax+MR_FLAGS], r8d
-        jne     .Lmd_on
-        push    rcx
-        push    r8
-        push    r9
-        push    r10
-        mov     rdi, rax
-        mov     rsi, r10
-        call    mrg_same
-        pop     r10
-        pop     r9
-        pop     r8
-        pop     rcx
-        add     r9d, eax
-.Lmd_on:
-        inc     rcx
-        jmp     .Lmd_occ
-.Lmd_occd:
-        xor     r11d, r11d                  # kept_id: identical rows already kept in this run
-        mov     rcx, [rsp+8]
-.Lmd_kid:
-        cmp     rcx, r14
-        jae     .Lmd_kd
-        mov     eax, [r12+rcx*4]
-        shl     rax, 6
-        add     rax, [rip+rec_arena_ptr]
-        push    rcx
-        push    r8
-        push    r9
-        push    r10
-        push    r11
-        mov     rdi, rax
-        mov     rsi, r10
-        call    mrg_same
-        pop     r11
-        pop     r10
-        pop     r9
-        pop     r8
-        pop     rcx
-        add     r11d, eax
-        inc     rcx
-        jmp     .Lmd_kid
-.Lmd_kd:
-        cmp     r11d, r9d
-        ja      .Lmd_drop
-        mov     rax, [rsp+16]
-        mov     [r12+r14*4], eax
-        inc     r14
-        inc     rbp
-        jmp     .Lmd_j
+        inc     r13
+        jmp     .Lmd_row
 .Lmd_drop:
         inc     qword ptr [rip+mrg_dropped]
-        inc     rbp
-        jmp     .Lmd_j
-.Lmd_next:
-        mov     r13, rbx
-        jmp     .Lmd_run
+        inc     r13
+        jmp     .Lmd_row
 .Lmd_done:
         mov     rax, r14
         add     rsp, 24

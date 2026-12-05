@@ -90,6 +90,8 @@ md_last_hh: .skip 8        # last hour (2 ASCII digits) written, 0 = none
 le_len:     .skip 8        # line editor: bytes in linebuf
 le_cur:     .skip 8        # line editor: cursor byte offset
 le_nav:     .skip 8        # line editor: history position (0 = live line)
+le_row:     .skip 8        # line editor: screen row (0 = first row of the input) the cursor is on
+le_w:       .skip 8        # line editor: terminal width in columns
 hist_cnt:   .skip 8        # line editor: total lines ever stored
         BSS col_ptr,    32
         BSS color_sgr,  32
@@ -100,6 +102,7 @@ hist_cnt:   .skip 8        # line editor: total lines ever stored
         BSS le_tio0,    64          # saved (cooked) termios
         BSS le_tio1,    64          # raw termios
         BSS le_tmp,     16
+        BSS le_ws,      8           # struct winsize
         BSS mode_key,   64
         BSS cmdctx,     64
         BSS curname,    128

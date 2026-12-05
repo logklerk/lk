@@ -37,5 +37,5 @@ color_tab:
         .quad cn_purple,  sg_purple
         .quad 0, 0
 col_defaults:
-        .quad cn_orange, cn_yellow, cn_purple, cn_grey
+        .quad cn_orange, cn_yellow, cn_green, cn_grey
 

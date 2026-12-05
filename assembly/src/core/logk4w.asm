@@ -395,6 +395,26 @@ v4w_find:
         ret
 
 # ---------------------------------------------------------------------
+# v4w_reset(): forget the whole writer dictionary.  Every new file (or append session) must start
+# with an EMPTY table: stale "DEF written" flags from an earlier file would make the writer emit
+# bare CA48 pointers whose DEF is not in the new file (the reader then prints <undef:...>).
+v4w_reset:
+        push    rdi
+        push    rcx
+        push    rax
+        lea     rdi, [rip+v4w_tab]
+        mov     ecx, V4W_SLOTS*2
+        xor     eax, eax
+        rep stosq
+        mov     qword ptr [rip+v4w_n], 0
+        mov     qword ptr [rip+v4w_cur_len], 1
+        mov     byte ptr [rip+v4w_cur], 0
+        mov     qword ptr [rip+v4w_flg], 0
+        pop     rax
+        pop     rcx
+        pop     rdi
+        ret
+
 # v4_write_header(edi=fd) -> rax 0 / -1.  Builds the 32-byte header from the
 # current clock, takes the shared advisory lock, resets writer state.
 # ---------------------------------------------------------------------
@@ -421,9 +441,7 @@ v4_write_header:
         mov     rax, [rip+v4_now_tz]
         mov     [rip+v4w_tz], rax
         mov     qword ptr [rip+v4w_count], 0
-        mov     qword ptr [rip+v4w_n], 0
-        mov     qword ptr [rip+v4w_cur_len], 1
-        mov     byte ptr [rip+v4w_cur], 0
+        call    v4w_reset
         mov     eax, SYS_flock
         mov     edi, ebx
         mov     esi, 1                      # LOCK_SH

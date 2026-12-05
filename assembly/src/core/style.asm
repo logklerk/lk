@@ -159,9 +159,8 @@ v4_reopen:
         mov     [rip+v4w_last_t], rax
         mov     [rip+v4w_prev_t], rax
         mov     qword ptr [rip+v4w_tz], 0x7FFF
-        mov     qword ptr [rip+v4w_n], 0
-        mov     qword ptr [rip+v4w_cur_len], 1
-        mov     byte ptr [rip+v4w_cur], 0
+        call    v4w_reset
+        lea     rdi, [rip+logk_hdr]
         movzx   eax, word ptr [rdi+6]
         and     eax, ~2                     # no longer CLEAN while we write
         mov     [rdi+6], ax

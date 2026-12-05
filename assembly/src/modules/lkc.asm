@@ -89,6 +89,7 @@ lkc_hi_key:     .skip 8
 file_count:     .skip 8
 lkc_abs:        .skip 8           # 1: lkc_one_file(rdi) is an absolute/explicit path
 lkc_quiet:      .skip 8           # 1: no "[!] path" line (lkconvert)
+lkc_dedupe:     .skip 8           # 1: sort by time and drop identical rows (lkconvert to csv/md/tsv)
 lkc_path:       .skip 8
 lkc_md_day:     .skip 8
 lkc_numbuf:     .skip 8
@@ -1939,12 +1940,18 @@ lkc_out_clean_tsv:
         pop     rbx
         ret
 
+# Colours: -tsv and -md rows use the same four column colours as -csv
+# (LK_COLOR_DATE / _TAGS / _CONTEXT / _ACTIVITY; plain when piped or NO_COLOR is set).
 print_rec_tsv:
         push    rbx
+        push    r12
         mov     rbx, rdi
         mov     rax, [rbx+MR_TS_KEY]
         lea     rdi, [rip+row_tsbuf]
         call    key_to_ts14
+        xor     ecx, ecx
+        call    out_col_open
+        mov     r12d, eax
         lea     rsi, [rip+row_tsbuf]
         mov     edx, 8
         call    out_bytes
@@ -1953,23 +1960,41 @@ print_rec_tsv:
         lea     rsi, [rip+row_tsbuf+8]
         mov     edx, 6
         call    out_bytes
+        mov     edi, r12d
+        call    out_col_close
         mov     edi, 9
         call    out_ch
+        mov     ecx, 1
+        call    out_col_open
+        mov     r12d, eax
         mov     rsi, [rbx+MR_TAG_PTR]
         mov     edx, [rbx+MR_TAG_LEN]
         call    lkc_out_clean_tsv
+        mov     edi, r12d
+        call    out_col_close
         mov     edi, 9
         call    out_ch
+        mov     ecx, 2
+        call    out_col_open
+        mov     r12d, eax
         mov     rsi, [rbx+MR_CTX_PTR]
         mov     edx, [rbx+MR_CTX_LEN]
         call    lkc_out_clean_tsv
+        mov     edi, r12d
+        call    out_col_close
         mov     edi, 9
         call    out_ch
+        mov     ecx, 3
+        call    out_col_open
+        mov     r12d, eax
         mov     rsi, [rbx+MR_ACT_PTR]
         mov     edx, [rbx+MR_ACT_LEN]
         call    lkc_out_clean_tsv
+        mov     edi, r12d
+        call    out_col_close
         mov     edi, 10
         call    out_ch
+        pop     r12
         pop     rbx
         ret
 
@@ -1977,15 +2002,19 @@ print_rec_tsv:
 print_rec_md_line:
         push    rbx
         push    r12
+        push    r13
         mov     rbx, rdi
-        mov     r12d, esi
+        mov     r13d, esi
         lea     rsi, [rip+s_md_ent_pre]
         mov     edx, 10
         call    out_bytes
         mov     rax, [rbx+MR_TS_KEY]
         lea     rdi, [rip+row_tsbuf]
         call    key_to_ts14
-        test    r12d, r12d
+        xor     ecx, ecx
+        call    out_col_open
+        mov     r12d, eax
+        test    r13d, r13d
         jz      .Lpml_hms
         lea     rsi, [rip+row_tsbuf]
         mov     edx, 4
@@ -2016,6 +2045,8 @@ print_rec_md_line:
         lea     rsi, [rip+row_tsbuf+12]
         mov     edx, 2
         call    out_bytes
+        mov     edi, r12d
+        call    out_col_close
         lea     rsi, [rip+s_md_ent_sep]
         mov     edx, 3
         call    out_bytes
@@ -2026,9 +2057,14 @@ print_rec_md_line:
         lea     rsi, [rip+s_md_tag_pre]
         mov     edx, 2
         call    out_bytes
+        mov     ecx, 1
+        call    out_col_open
+        mov     r12d, eax
         mov     rsi, [rbx+MR_TAG_PTR]
         mov     edx, [rbx+MR_TAG_LEN]
         call    out_bytes
+        mov     edi, r12d
+        call    out_col_close
         lea     rsi, [rip+s_md_tag_post]
         mov     edx, 6
         call    out_bytes
@@ -2036,17 +2072,29 @@ print_rec_md_line:
         mov     edx, [rbx+MR_CTX_LEN]
         test    edx, edx
         jz      .Lpml_act
+        mov     ecx, 2
+        call    out_col_open
+        mov     r12d, eax
         mov     rsi, [rbx+MR_CTX_PTR]
+        mov     edx, [rbx+MR_CTX_LEN]
         call    out_bytes
+        mov     edi, r12d
+        call    out_col_close
         lea     rsi, [rip+s_md_ctx_sep]
         mov     edx, 4
         call    out_bytes
 .Lpml_act:
+        mov     ecx, 3
+        call    out_col_open
+        mov     r12d, eax
         mov     rsi, [rbx+MR_ACT_PTR]
         mov     edx, [rbx+MR_ACT_LEN]
         call    out_bytes
+        mov     edi, r12d
+        call    out_col_close
         mov     edi, 10
         call    out_ch
+        pop     r13
         pop     r12
         pop     rbx
         ret
@@ -2263,6 +2311,14 @@ lkc_one_file:
         test    eax, eax
         jnz     .Lof2_unmap
 
+        cmp     qword ptr [rip+lkc_dedupe], 0
+        je      .Lof2_nodd
+        call    mrg_sort                    # every row, time order (stable)
+        mov     rdi, rax
+        call    mrg_dedupe                  # identical second+tag+context+activity: keep one
+        mov     [rip+match_count], rax
+        jmp     .Lof2_flt_done
+.Lof2_nodd:
         # Filter records into match_arena_ptr
         mov     qword ptr [rip+match_count], 0
         xor     r12d, r12d

@@ -3,7 +3,7 @@
 banner_art:
         .incbin "assets/banner.txt"
         .equ banner_art_len, . - banner_art
-s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.3.0 |\n"
+s_ban1:         .ascii "| LogKlerk (LK) Assembly Binary (.logk) v0.3.1 |\n"
         .equ s_ban1_len, . - s_ban1
 s_ban2:         .ascii "| 'Just Open Terminal, Type, Enter, Forget' |\n"
         .equ s_ban2_len, . - s_ban2
@@ -29,6 +29,8 @@ s_prompt:       .asciz "lk> "
 s_pm1:          .asciz "lk [["
 s_pm2:          .asciz "]] > "
 s_le_el:        .asciz "\033[K"
+s_le_ed:        .asciz "\033[J"
+s_le_wrap:      .asciz " \r"
 s_le_csi:       .asciz "\033["
 s_le_cc:        .asciz "^C\n"
 s_pfx_new:      .asciz "[>] "
@@ -41,7 +43,7 @@ s_clr:          .ascii "\033[H\033[2J\033[3J"
         .equ s_clr_len, . - s_clr
 m_usage:
 s_verline:
-        .ascii "LogKlerk asm v0.3.0\n"
+        .ascii "LogKlerk asm v0.3.1\n"
         .equ s_verline_len, . - s_verline
         .ascii "  lk                      mode interaktif (exit/quit/Ctrl-D keluar)\n"
         .ascii "  lk <key> <teks...>      catat dgn konteks dari [taxonomy]\n"
@@ -50,9 +52,9 @@ s_verline:
         .ascii "  lk lkset taxonomy k=\"V\"      tambah/ubah taxonomy di lk.conf\n"
         .ascii "  lk lkloader <list|refresh|modul true|false|check>   kelola modul\n"
         .ascii "  lk lkc <file>           baca satu file log tertentu\n"
-        .ascii "  lk lkconvert <logk|csv|md|lkcrypt> <csv|md|tsv|logk|lkcrypt> <file|dir> [-d DIR]\n"
+        .ascii "  lk lkconvert <logk|csv|md|lkcrypt> <csv|md|tsv|logk|lkcrypt> <file|dir> [-d DIR] [-n]\n"
         .ascii "  lk lkmerge <file|dir>... [-d OUT.logk] | -h|-t|-m|-y|-a [logk|csv|md|all]   gabung jadi satu .logk\n"
-        .ascii "  lk lke <conf|taxonomy>  edit lk.conf / taxonomy.conf\n"
+        .ascii "  lk lke <conf|taxonomy|FILE>  edit lk.conf / taxonomy.conf / any .logk (mis. /srv/logk/LOGK-v4.3/unified.logk), .csv, .md, .tsv\n"
         .ascii "  lk lkcrypt <enc|dec|stream|selftest> ...   .lkcrypt (ChaCha20-Poly1305 + Argon2id)\n"
         .ascii "  clear                   bersihkan layar (+ banner bila LK_KEEP_BANNER)\n"
         .ascii "  lk <perintah...>        jalankan perintah/alias Linux dan catat sbg \"bash\"\n"

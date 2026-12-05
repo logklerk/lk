@@ -97,6 +97,40 @@ out_colored:
         pop     rbx
         ret
 
+# out_col_open(ecx=column 0..3) -> eax = 1 if an SGR sequence was written (0 when colour is off)
+out_col_open:
+        push    rbx
+        push    r12
+        mov     ebx, ecx
+        xor     r12d, r12d
+        cmp     qword ptr [rip+color_on], 0
+        je      .Lco_r
+        cmp     qword ptr [rip+pr_dim], 0
+        je      .Lco_nd
+        lea     rdi, [rip+s_dim]
+        call    out_cstr
+        mov     r12d, 1
+.Lco_nd:
+        lea     rax, [rip+color_sgr]
+        mov     rdi, [rax+rbx*8]
+        test    rdi, rdi
+        jz      .Lco_r
+        call    out_cstr
+        mov     r12d, 1
+.Lco_r:
+        mov     eax, r12d
+        pop     r12
+        pop     rbx
+        ret
+
+out_col_close:                              # edi = flag returned by out_col_open
+        test    edi, edi
+        jz      .Lcc_r
+        lea     rdi, [rip+s_reset]
+        jmp     out_cstr
+.Lcc_r:
+        ret
+
 out_csv_field_colored:
         push    rbx
         push    rbp

@@ -1,8 +1,9 @@
 # =====================================================================
 #  lkconvert module  v0.1.0                          (src/modules/lkconvert.asm)
-#    lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-k KEYFILE | --pass-fd N]
+#    lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-n] [-k KEYFILE | --pass-fd N]
 #      from: logk | csv | md | lkcrypt | all        (selects files when a directory is given)
 #      to:   csv | md | tsv | logk | lkcrypt        (logk = LOGK v4, lkcrypt = encrypted .logk)
+#    Rows identical down to the second (tag, context, activity) are collapsed; -n keeps them.
 #    One output file per input file, same base name, new extension, in DIR (or next to the input).
 # =====================================================================
         LK_MODULE lkconvert, "0.1.0", cmd_lkconvert
@@ -18,16 +19,19 @@ lkv_n_tsv:      .asciz "tsv"
 lkv_masks:      .long 9, 2, 4, 16, 31, 0
 lkv_o_d:        .asciz "-d"
 lkv_o_f:        .asciz "-f"
+lkv_o_n:        .asciz "-n"
 lkv_o_k:        .asciz "-k"
 lkv_o_pfd:      .asciz "--pass-fd"
 lkv_x_tsv:      .asciz ".tsv"
-lkv_usage:      .ascii "[!] lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-k KEYFILE | --pass-fd N]\n"
+lkv_usage:      .ascii "[!] lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-n] [-k KEYFILE | --pass-fd N]\n"
                 .ascii "[!]   from: logk | csv | md | lkcrypt | all     to: csv | md | tsv | logk | lkcrypt\n"
                 .asciz "[!]   e.g.  lkconvert logk csv /srv/logk/20261203192734.logk -d /srv/export\n"
 lkv_same:       .asciz "[!] skipped (output would overwrite its own input): "
 lkv_exists:     .asciz "[!] exists (use -f to overwrite): "
 lkv_okp:        .asciz "[+] "
 lkv_rows:       .asciz " rows)\n"
+lkv_dropm:      .asciz " rows, "
+lkv_dropm2:     .asciz " duplicate rows dropped)\n"
 lkv_empty:      .asciz "[!] nothing converted (no rows) from: "
 lkv_nofiles:    .asciz "[!] lkconvert: no input files\n"
 lkv_badio:      .asciz "[!] lkconvert: cannot write: "
@@ -38,6 +42,8 @@ lkv_from:       .skip 8
 lkv_to:         .skip 8
 lkv_dir:        .skip 8
 lkv_force:      .skip 8
+lkv_dd:         .skip 8
+lkv_tmp2:       .skip PATHMAX+64
 lkv_dst:        .skip PATHMAX+64
 lkv_base:       .skip 8
 lkv_tmp:        .skip PATHMAX+64
@@ -88,6 +94,7 @@ cmd_lkconvert:
         mov     qword ptr [rip+lkv_to], -1
         mov     qword ptr [rip+lkv_dir], 0
         mov     qword ptr [rip+lkv_force], 0
+        mov     qword ptr [rip+mrg_nodedupe], 0
         mov     qword ptr [rip+lkv_nconv], 0
         mov     qword ptr [rip+pass_file], 0
         mov     qword ptr [rip+pass_fd], -1
@@ -113,8 +120,16 @@ cmd_lkconvert:
         mov     rdi, rbx
         call    streq
         test    eax, eax
-        jz      .Lvc_o1
+        jz      .Lvc_on
         mov     qword ptr [rip+lkv_force], 1
+        jmp     .Lvc_tok
+.Lvc_on:
+        lea     rsi, [rip+lkv_o_n]
+        mov     rdi, rbx
+        call    streq
+        test    eax, eax
+        jz      .Lvc_o1
+        mov     qword ptr [rip+mrg_nodedupe], 1
         jmp     .Lvc_tok
 .Lvc_o1:
         mov     rdi, r12
@@ -314,6 +329,63 @@ lkv_target:
 lkv_exts:       .quad s_x_logk, s_x_csv, s_x_md, s_x_lkcrypt, 0, lkv_x_tsv
         .text
 
+# lkv_dedupe_src(rdi=src path) -> rax = path to encrypt.  Decodes the source; when it holds rows that are
+# identical down to the second (same tag, context, activity) a de-duplicated LOGK v4 copy is written to
+# lkv_tmp2 (lkv_dd = 1, the caller unlinks it) and that path is returned instead of the source.
+lkv_dedupe_src:
+        push    rbx
+        push    r12
+        mov     rbx, rdi
+        mov     qword ptr [rip+lkv_dd], 0
+        call    ensure_arenas
+        test    rax, rax
+        jnz     .Lds_src
+        call    mrg_begin
+        mov     rdi, rbx
+        xor     esi, esi
+        xor     edx, edx
+        call    mrg_load
+        test    eax, eax
+        jnz     .Lds_rel
+        cmp     qword ptr [rip+mrg_full], 0
+        jne     .Lds_rel
+        call    mrg_sort
+        mov     rdi, rax
+        mov     qword ptr [rip+mrg_dropped], 0
+        call    mrg_dedupe
+        cmp     qword ptr [rip+mrg_dropped], 0
+        je      .Lds_rel
+        mov     r12, rax
+        lea     rdi, [rip+lkv_tmp2]
+        lea     rsi, [rip+lkv_dst]
+        lea     rdx, [rip+lkv_tmp2+PATHMAX-8]
+        call    bcz
+        mov     rdi, rax
+        lea     rsi, [rip+lkv_x_dd]
+        lea     rdx, [rip+lkv_tmp2+PATHMAX+8]
+        call    bcz
+        lea     rdi, [rip+lkv_tmp2]
+        mov     rsi, r12
+        call    mrg_write_v4
+        mov     r12d, eax
+        call    mrg_release
+        test    r12d, r12d
+        jnz     .Lds_src
+        mov     qword ptr [rip+lkv_dd], 1
+        lea     rax, [rip+lkv_tmp2]
+        jmp     .Lds_ret
+.Lds_rel:
+        call    mrg_release
+.Lds_src:
+        mov     rax, rbx
+.Lds_ret:
+        pop     r12
+        pop     rbx
+        ret
+        .section .rodata
+lkv_x_dd:       .asciz ".dd"
+        .text
+
 # lkv_one(rdi=src) -> eax 0 ok / 1 skipped / -1 fatal
 lkv_one:
         push    rbx
@@ -323,6 +395,7 @@ lkv_one:
         push    r14
         push    r15
         mov     rbx, rdi
+        mov     qword ptr [rip+mrg_dropped], 0
         call    lkv_target
         mov     r12, rax                    # dst
         mov     rdi, rbx
@@ -413,8 +486,13 @@ lkv_one:
         mov     edx, FMT_TSV
 .Lvo_f1:
         mov     [rip+lkc_fmt], rdx
+        xor     eax, eax
+        cmp     qword ptr [rip+mrg_nodedupe], 0
+        sete    al
+        mov     [rip+lkc_dedupe], rax
         mov     rdi, rbx
         call    lkc_one_file
+        mov     qword ptr [rip+lkc_dedupe], 0
         call    out_flush
         mov     qword ptr [rip+lkc_quiet], 0
         mov     qword ptr [rip+lkc_abs], 0
@@ -469,8 +547,13 @@ lkv_one:
         cmp     qword ptr [rip+mrg_full], 0
         jne     .Lvo_lkfail
         call    mrg_sort
-        mov     rdi, r12
+        mov     rdi, rax
+        cmp     qword ptr [rip+mrg_nodedupe], 0
+        jne     .Lvo_nodd
+        call    mrg_dedupe                  # drop rows identical down to the second
+.Lvo_nodd:
         mov     rsi, rax
+        mov     rdi, r12
         call    mrg_write_v4
         mov     r15d, eax
         call    mrg_release
@@ -492,8 +575,27 @@ lkv_one:
         mov     eax, -1
         jmp     .Lvo_x
 .Lvo_cp:
+        mov     rax, rbx
+        cmp     qword ptr [rip+mrg_nodedupe], 0
+        jne     .Lvo_cpn
         mov     rdi, rbx
+        call    lkv_dedupe_src              # rax = file to encrypt (the source, or a de-duplicated copy)
+        mov     qword ptr [rip+lkv_dd], 0
+.Lvo_cpn:
+        mov     rdi, rax
         call    lk_map_any
+        push    rax
+        push    rdx
+        cmp     qword ptr [rip+lkv_dd], 0
+        je      .Lvo_ddn
+        mov     eax, SYS_unlink             # the mapping stays valid after unlink
+        lea     rdi, [rip+lkv_tmp2]
+        syscall
+        mov     qword ptr [rip+lkv_dd], 0
+.Lvo_ddn:
+        pop     rdx
+        pop     rax
+        test    rax, rax
         test    rax, rax
         jz      .Lvo_fail
         mov     r13, rax
@@ -555,8 +657,19 @@ lkv_one:
         call    out_cstr
         mov     rax, r15
         call    lkio_say_u
+        cmp     qword ptr [rip+mrg_dropped], 0
+        je      .Lvo_nodrop
+        lea     rdi, [rip+lkv_dropm]
+        call    out_cstr
+        mov     rax, [rip+mrg_dropped]
+        call    lkio_say_u
+        lea     rdi, [rip+lkv_dropm2]
+        call    out_cstr
+        jmp     .Lvo_dropd
+.Lvo_nodrop:
         lea     rdi, [rip+lkv_rows]
         call    out_cstr
+.Lvo_dropd:
         inc     qword ptr [rip+lkv_nconv]
         xor     eax, eax
 .Lvo_x:

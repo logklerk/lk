@@ -19,8 +19,12 @@
 # Raw mode is held only while a line is being read; the saved termios is
 # restored before returning so child processes always see a cooked tty.
 # Contract = read_line: rax = length (linebuf NUL-terminated) or -1 on EOF.
-# Redraw is single-row (\r + prompt + buffer); very long wrapped lines are
-# not repainted across rows.
+# Redraw is multi-row aware: the terminal width is read with TIOCGWINSZ, the row the
+# cursor sits on is tracked (le_row), and every repaint first climbs back to the first
+# row of the input, rewrites prompt + buffer, clears to the end of the screen (ESC[J)
+# and then places the cursor.  Lines longer than the terminal width therefore no
+# longer leave stale copies of themselves behind.  Every code point counts as one
+# column (wide CJK / emoji glyphs are not special-cased).
 # ============================================================================
 le_raw_on:
         mov     eax, SYS_ioctl
@@ -90,6 +94,8 @@ read_line_edit:
         mov     qword ptr [rip+le_len], 0
         mov     qword ptr [rip+le_cur], 0
         mov     qword ptr [rip+le_nav], 0
+        mov     qword ptr [rip+le_row], 0
+        call    le_getw
 .Lle_next:
         call    getc
         cmp     eax, -1
@@ -166,6 +172,7 @@ read_line_edit:
 
 .Lle_cls:
         call    do_clear
+        mov     qword ptr [rip+le_row], 0
         call    le_redraw
         jmp     .Lle_next
 
@@ -186,6 +193,7 @@ read_line_edit:
         mov     qword ptr [rip+le_len], 0
         mov     qword ptr [rip+le_cur], 0
         mov     qword ptr [rip+le_nav], 0
+        mov     qword ptr [rip+le_row], 0
         call    le_redraw
         jmp     .Lle_next
 
@@ -203,8 +211,25 @@ read_line_edit:
         lea     rdx, [rip+linebuf]
         mov     byte ptr [rdx+rcx], 0
         call    le_hist_add
+        mov     rax, [rip+le_len]
+        cmp     [rip+le_cur], rax
+        je      .Lle_atend
+        mov     [rip+le_cur], rax           # park the cursor after the text first
+        call    le_redraw
+.Lle_atend:
+        mov     rax, [rip+le_len]
+        test    rax, rax
+        jz      .Lle_nl
+        mov     rdi, rax
+        call    le_cols
+        xor     edx, edx
+        div     qword ptr [rip+le_w]
+        test    rdx, rdx
+        jz      .Lle_nonl                   # exactly full row: cursor is already on a fresh row
+.Lle_nl:
         mov     edi, 10
         call    out_ch
+.Lle_nonl:
         call    out_flush
         call    le_raw_off
         mov     rax, [rip+le_len]
@@ -332,7 +357,11 @@ le_insert:                                  # edi = byte
         cmp     rcx, rax
         jne     .Lli_mid
         call    out_ch                      # append: echo the byte only
-        jmp     out_flush
+        call    le_tail_done                # eax = 1 when the last code point is complete
+        test    eax, eax
+        jz      out_flush
+        call    le_post_append              # wrap bookkeeping (flushes)
+        ret
 .Lli_mid:
         mov     rax, [rip+in_pos]           # mid-UTF-8: defer repaint
         cmp     rax, [rip+in_len]
@@ -494,59 +523,204 @@ le_kill_word:
         mov     rsi, [rip+le_cur]
         jmp     le_del_range
 
-# ---- repaint: \r + prompt + buffer + EL, cursor moved back from the end ----
-le_redraw:
+# ---- terminal geometry helpers ----
+le_getw:                                    # [le_w] = terminal columns (80 if unknown)
+        mov     eax, SYS_ioctl
+        mov     rdi, [rip+out_fd]
+        mov     esi, 0x5413                 # TIOCGWINSZ
+        lea     rdx, [rip+le_ws]
+        syscall
+        mov     qword ptr [rip+le_w], 80
+        test    rax, rax
+        jnz     .Lgw_r
+        movzx   eax, word ptr [rip+le_ws+2]
+        test    eax, eax
+        jz      .Lgw_r
+        mov     [rip+le_w], rax
+.Lgw_r:
+        ret
+
+le_promptw:                                 # rax = display width of the prompt
+        cmp     byte ptr [rip+mode_key], 0
+        jne     .Lpw_m
+        mov     eax, 4                      # "lk> "
+        ret
+.Lpw_m:
+        mov     eax, 10                     # "lk [[" + "]] > "
+        lea     rsi, [rip+mode_key]
+.Lpw_l:
+        movzx   ecx, byte ptr [rsi]
+        test    ecx, ecx
+        jz      .Lpw_r
+        and     ecx, 0xC0
+        cmp     ecx, 0x80
+        je      .Lpw_s
+        inc     eax
+.Lpw_s:
+        inc     rsi
+        jmp     .Lpw_l
+.Lpw_r:
+        ret
+
+le_cols:                                    # rdi = byte offset -> rax = prompt width + code points before it
+        push    rdi
+        call    le_promptw
+        pop     rdi
+        lea     rsi, [rip+linebuf]
+        xor     ecx, ecx
+.Lcl_l:
+        cmp     rcx, rdi
+        jae     .Lcl_r
+        movzx   edx, byte ptr [rsi+rcx]
+        and     edx, 0xC0
+        cmp     edx, 0x80
+        je      .Lcl_s
+        inc     rax
+.Lcl_s:
+        inc     rcx
+        jmp     .Lcl_l
+.Lcl_r:
+        ret
+
+le_tail_done:                               # eax = 1 if the code point ending at le_cur is complete
+        mov     rcx, [rip+le_cur]
+        lea     rsi, [rip+linebuf]
+        mov     rdx, rcx
+.Ltd_b:
+        test    rdx, rdx
+        jz      .Ltd_ok
+        dec     rdx
+        movzx   eax, byte ptr [rsi+rdx]
+        mov     r8d, eax
+        and     r8d, 0xC0
+        cmp     r8d, 0x80
+        je      .Ltd_b                      # continuation byte: keep walking back
+        mov     r8, rcx
+        sub     r8, rdx                     # bytes present
+        mov     r9d, 1
+        cmp     eax, 0xC0
+        jb      .Ltd_c
+        mov     r9d, 2
+        cmp     eax, 0xE0
+        jb      .Ltd_c
+        mov     r9d, 3
+        cmp     eax, 0xF0
+        jb      .Ltd_c
+        mov     r9d, 4
+.Ltd_c:
+        xor     eax, eax
+        cmp     r8, r9
+        setae   al
+        ret
+.Ltd_ok:
+        mov     eax, 1
+        ret
+
+le_csi_num:                                 # ESC [ <edi> <esi: final byte>
         push    rbx
         push    r12
-        mov     edi, 13
-        call    out_ch
-        call    print_prompt                # flushes
-        lea     rsi, [rip+linebuf]
-        mov     rdx, [rip+le_len]
-        call    out_bytes
-        lea     rsi, [rip+s_le_el]
-        mov     edx, 3
-        call    out_bytes
-        xor     ebx, ebx                    # chars after cursor
-        mov     r12, [rip+le_cur]
-        mov     rcx, [rip+le_len]
-        lea     rsi, [rip+linebuf]
-.Lrd_c:
-        cmp     r12, rcx
-        jae     .Lrd_n
-        movzx   eax, byte ptr [rsi+r12]
-        and     eax, 0xC0
-        cmp     eax, 0x80
-        je      .Lrd_s
-        inc     ebx
-.Lrd_s:
-        inc     r12
-        jmp     .Lrd_c
-.Lrd_n:
-        test    ebx, ebx
-        jz      .Lrd_f
-        lea     rsi, [rip+s_le_csi]
-        mov     edx, 2
-        call    out_bytes
-        mov     eax, ebx
+        mov     r12d, esi
+        mov     eax, edi
         lea     rdi, [rip+le_tmp+15]
         mov     ecx, 10
-.Lrd_d:
+.Lcn_d:
         xor     edx, edx
         div     ecx
         add     dl, '0'
         dec     rdi
         mov     [rdi], dl
         test    eax, eax
-        jnz     .Lrd_d
-        lea     rdx, [rip+le_tmp+15]
-        sub     rdx, rdi
-        mov     rsi, rdi
+        jnz     .Lcn_d
+        mov     rbx, rdi
+        lea     rsi, [rip+s_le_csi]
+        mov     edx, 2
         call    out_bytes
-        mov     edi, 'D'
+        lea     rdx, [rip+le_tmp+15]
+        sub     rdx, rbx
+        mov     rsi, rbx
+        call    out_bytes
+        mov     edi, r12d
         call    out_ch
+        pop     r12
+        pop     rbx
+        ret
+
+# after echoing an appended code point: track the cursor row and, when the text just
+# filled the last column, push the cursor onto the next row (the terminal would
+# otherwise sit in its deferred-wrap state and later repaints would be off by one row)
+le_post_append:
+        call    le_getw
+        mov     rdi, [rip+le_cur]
+        call    le_cols
+        xor     edx, edx
+        div     qword ptr [rip+le_w]
+        mov     [rip+le_row], rax
+        test    rdx, rdx
+        jnz     .Lpa_f
+        lea     rsi, [rip+s_le_wrap]
+        mov     edx, 2
+        call    out_bytes
+.Lpa_f:
+        jmp     out_flush
+
+# ---- repaint: climb to the first row, \r + prompt + buffer + ESC[J, then place the cursor ----
+le_redraw:
+        push    rbx
+        push    r12
+        push    r13
+        push    r14
+        call    le_getw
+        mov     rdi, [rip+le_row]
+        test    rdi, rdi
+        jz      .Lrd_nu
+        mov     esi, 'A'
+        call    le_csi_num
+.Lrd_nu:
+        mov     edi, 13
+        call    out_ch
+        call    print_prompt                # flushes
+        lea     rsi, [rip+linebuf]
+        mov     rdx, [rip+le_len]
+        call    out_bytes
+        mov     rdi, [rip+le_len]
+        call    le_cols
+        xor     edx, edx
+        div     qword ptr [rip+le_w]
+        mov     r13, rax                    # row the text ends on
+        test    rdx, rdx
+        jnz     .Lrd_nw
+        cmp     qword ptr [rip+le_len], 0
+        je      .Lrd_nw
+        lea     rsi, [rip+s_le_wrap]        # text ends exactly at the margin: force the wrap
+        mov     edx, 2
+        call    out_bytes
+.Lrd_nw:
+        lea     rsi, [rip+s_le_ed]          # erase whatever an older, longer paint left below
+        mov     edx, 3
+        call    out_bytes
+        mov     rdi, [rip+le_cur]
+        call    le_cols
+        xor     edx, edx
+        div     qword ptr [rip+le_w]
+        mov     r14, rdx                    # cursor column
+        mov     [rip+le_row], rax
+        sub     r13, rax                    # rows between the end of the text and the cursor
+        jle     .Lrd_nup
+        mov     rdi, r13
+        mov     esi, 'A'
+        call    le_csi_num
+.Lrd_nup:
+        mov     edi, 13
+        call    out_ch
+        test    r14, r14
+        jz      .Lrd_f
+        mov     rdi, r14
+        mov     esi, 'C'
+        call    le_csi_num
 .Lrd_f:
         call    out_flush
+        pop     r14
+        pop     r13
         pop     r12
         pop     rbx
         ret

@@ -1,8 +1,8 @@
-# LogKlerk (LK)
+# LogKlerk [LK]
 
 > *"Just Open Terminal, LK, Type, Enter, Forget"*
 
-**LogKlerk** is a lightning-fast, highly structured terminal journaling system. It acts as your chronological brain dump: every line you type is timestamped and filed automatically into a structured vault: ultra-compact `.logk` binary sessions in the main Assembly edition (now with built-in merging, conversion and encryption), or plain Markdown organized by year, month and day in the Rust and Shell editions. No database, no GUI, no lock-in.
+**LogKlerk** is a lightning-fast, highly structured terminal journaling system. It acts as your chronological brain dump: every line you type is timestamped and filed automatically into a structured vault: ultra-compact `.logk` binary sessions in the main Assembly edition (with built-in merging, conversion, editing and encryption), or plain Markdown organized by year, month and day in the Rust and Shell editions. No database, no GUI, no lock-in.
 
 ## 📸 Screenshots & Examples
 ### Full Desktop Setup View
@@ -21,10 +21,10 @@ LogKlerk comes in three flavors:
 
 | | **Assembly version** (main) | **Rust version** (alternative) | **Shell version** (legacy) |
 |---|---|---|---|
-| Status | `latest` · `v0.3.0` · LOGK v4 binary format · `.lkcrypt` encryption | `stable` · `v0.0.4` | `legacy` · `v0.0.6` |
+| Status | `latest` · `v0.3.1` · LOGK v4 binary format · `.lkcrypt` encryption | `stable` · `v0.0.4` | `legacy` · `v0.0.6` |
 | Form | Standalone x86-64 Linux binary, GNU `as`, no `libc`, pure syscalls | Single binary, `std` only, no crates; `cargo install logklerk` | POSIX `sh` functions, sourced into your shell |
-| Best for | Ultra-small logs, zero dependencies, fast compact binary logging, merge/convert/encrypt without extra tools | Cross-platform (Linux/macOS/BSD), plain Markdown vault, analytics | Minimal systems, strict POSIX shells, zero compilation |
-| Jump to | [Assembly version](#-assembly-version-main--v030) | [Rust version](#-rust-version-alternative--stable) | [Shell version](#-shell-version-legacy) |
+| Best for | Ultra-small logs, zero dependencies, fast compact binary logging, merge/convert/edit/encrypt without extra tools | Cross-platform (Linux/macOS/BSD), plain Markdown vault, analytics | Minimal systems, strict POSIX shells, zero compilation |
+| Jump to | [Assembly version](#️-assembly-version-main--v031) | [Rust version](#-rust-version-alternative--stable) | [Shell version](#-shell-version-legacy) |
 
 ---
 
@@ -36,35 +36,37 @@ LogKlerk comes in three flavors:
 - **Dynamic taxonomy**: create your own quick-logging tags (`gg`, `diary`, `todo`, `ideas`, ...) on the fly.
 - **Compact binary or plain text**: one log file per session (or per hour/day/month/year, your choice) in Assembly, as compact `.logk` binary by default, with RFC 4180 CSV and Markdown as options; or plain Markdown (`YYYY/YYYY-MM/YYYY-MM-DD.md`) in Rust and Shell.
 - **Search & analytics**: fast filtering across sessions with `lks` in Assembly, plus ranking, stats, charts, word frequency, lexical diversity and snapshots in Rust.
-- **Merge, convert, encrypt** *(new in v0.3.0, Assembly)*: `lkmerge`, `lkconvert` and `lkcrypt` work on your logs without leaving the binary.
+- **Merge, convert, edit, encrypt** *(Assembly)*: `lkmerge`, `lkconvert`, `lke` and `lkcrypt` work on your logs without leaving the binary. Since v0.3.1, `lke` edits **any** log file, and identical rows are collapsed automatically.
 - **Concurrency safe**: simultaneous terminals don't corrupt your logs (`O_EXCL`, `O_NOFOLLOW`, `flock`, single-`write()` rows).
 
 ---
 
-# ⚙️ Assembly Version (Main · v0.3.0)
+# ⚙️ Assembly Version (Main · v0.3.1)
 
 The flagship **x86-64 Linux** implementation written in GNU Assembler (`as`, Intel syntax) with **no `libc`** and pure Linux system calls (`clock_gettime`, `open`, `read`, `write`, `mmap`, `getrandom`, `getdents64`, `rename`, `fsync`, `mkdir`, `ioctl`, `flock`, `fork`, `execve`, `wait4`, `pipe2`, `exit`, ...).
 
-**v0.3.0** adds four new modules and a new file-creation policy on top of v0.2.0 (LOGK v4, Standard Dictionary rev 1, `SYNC` frames, anti-bomb reader, Readline-style line editor, `lkloader`):
+**v0.3.1** is a fix-and-polish release on top of v0.3.0 (LOGK v4, Standard Dictionary rev 1, `SYNC` frames, anti-bomb reader, Readline-style line editor, `lkloader`, plus `lkc <file>`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt` and `LK_CREATION_STYLE`). There are **no format changes**. What is new:
 
-- **`lkc <file>`**: read one specific log file.
-- **`lkconvert`**: convert between `logk`, `csv`, `md`, `tsv` and `lkcrypt`, file by file or whole folders, into any target directory (`-d`).
-- **`lkmerge`**: merge files or folders into one `.logk`, or merge by period: current hour, today, month, year, or everything.
-- **`lke`**: edit `lk.conf` / `taxonomy.conf` from inside LogKlerk, with an instant reload.
-- **`LK_CREATION_STYLE`**: `session`, `hourly`, `daily`, `monthly`, `yearly` or `unified` log files.
-- **`.lkcrypt` + `lkcrypt`**: encrypted log container (ChaCha20-Poly1305 + Argon2id) written entirely in assembly, with a built-in `selftest` and a ciphertext `stream` mode for randomness testing.
+- **`lke <file>`**: edit **any** log file, e.g. `lke /srv/logk/LOGK-v4.3/unified.logk`, not just `lk.conf` and `taxonomy.conf`. See [Editing with `lke`](#editing-with-lke).
+- **Line editor repaints wrapped lines correctly**: input longer than the terminal width no longer multiplies itself.
+- **Green context column** (was purple), and `lkc` / `lks` `-tsv` and `-md` output now use the same four column colours as `-csv`.
+- **Exact duplicates are dropped** by `lkmerge` and `lkconvert` (and before `lkcrypt` conversions): same second, tag, context and activity, inside one file or across files. `-n` keeps them.
+- **`⟨undef:…⟩` rows fixed**: the v4 writer no longer carries dictionary state from one file into the next.
+
+See `CHANGES-0.3.1.md` for the full release notes.
 
 ## Features
 
 - **LOGK v4 binary format**: compact binary with a 776-entry built-in Standard Dictionary (`sd/rev1.tsv`), 6-bit packed text, content-addressed `DEF`/`CA48` interning, running-status context, `SYNC` frames for timezone/DST changes or backwards clock steps, and `CLEAN` shutdown markers. Enable writing with `LK_LOGK_VERSION="4"` in `lk.conf` (default remains `"2"` for legacy compatibility).
 - **Hardened v4 reader & archive inspection**: `lk` tail, `lkc` (all output modes) and `lks` natively decode v4 files, including `ARCHIVE` flags and footers, with strict anti-bomb limits (`MAX_EXPANSION` 4096, `MAX_DEPTH` 16, 16 KiB row cap, 12,288 DEFs / 4 MiB expansion cap per file) and graceful handling of truncated/corrupt tails.
-- **Flexible file creation** *(new in v0.3.0)*: `LK_CREATION_STYLE` decides whether a run creates its own file (`session`, default) or shares one file per hour, day, month, year or forever (`unified`). See [File creation styles](#file-creation-styles).
-- **Read any single file** *(new in v0.3.0)*: `lkc /path/to/file.logk` (also `.csv`, `.md`, `.bin`, `.lkcrypt`).
-- **Convert** *(new in v0.3.0)*: `lkconvert logk csv /srv/logk/20261203192734.logk -d /srv/export`. See [Converting with `lkconvert`](#converting-with-lkconvert).
-- **Merge** *(new in v0.3.0)*: `lkmerge /srv/logk/merge/`, `lkmerge -t logk`, `lkmerge -a logk`. See [Merging with `lkmerge`](#merging-with-lkmerge).
-- **Edit config in place** *(new in v0.3.0)*: `lke conf` / `lke taxonomy`.
-- **Encrypted logs** *(new in v0.3.0)*: `.lkcrypt` files, readable transparently by `lkc`, `lks`, `lkmerge` and `lkconvert`. See [Encryption with `lkcrypt`](#encryption-with-lkcrypt).
-- **Interactive line editor**: Bash/Readline-style editing and 64-entry session history in interactive mode, using raw `termios` via `ioctl` (no `libc`, no dependencies). Active only when stdin and stdout are terminals; piped or scripted input keeps the plain reader. See [Line editor](#line-editor).
+- **Flexible file creation**: `LK_CREATION_STYLE` decides whether a run creates its own file (`session`, default) or shares one file per hour, day, month, year or forever (`unified`). See [File creation styles](#file-creation-styles).
+- **Read any single file**: `lkc /path/to/file.logk` (also `.csv`, `.md`, `.bin`, `.lkcrypt`).
+- **Convert**: `lkconvert logk csv /srv/logk/20261203192734.logk -d /srv/export`. See [Converting with `lkconvert`](#converting-with-lkconvert).
+- **Merge**: `lkmerge /srv/logk/merge/`, `lkmerge -t logk`, `lkmerge -a logk`. See [Merging with `lkmerge`](#merging-with-lkmerge).
+- **Edit any log or config in place**: `lke conf`, `lke taxonomy`, or `lke <file>` for `.logk`, `.csv`, `.md`, `.tsv`. See [Editing with `lke`](#editing-with-lke).
+- **No duplicate rows**: rows identical down to the second (same tag, context and activity) are collapsed by `lkmerge`, `lkconvert` and `lke`.
+- **Encrypted logs**: `.lkcrypt` files, readable transparently by `lkc`, `lks`, `lkmerge` and `lkconvert`. See [Encryption with `lkcrypt`](#encryption-with-lkcrypt).
+- **Interactive line editor**: Bash/Readline-style editing and 64-entry session history in interactive mode, using raw `termios` via `ioctl` (no `libc`, no dependencies). Lines longer than the terminal width are repainted across rows. Active only when stdin and stdout are terminals; piped or scripted input keeps the plain reader. See [Line editor](#line-editor).
 - **Three session formats**: `LK_DEFAULT_EXTENSION` is `logk` (default), `csv` or `md`. Any other value falls back to `logk`.
 - **Old logs stay readable**: `lkc` / `lks` read `.logk` (v1, v2, v3 and v4), `.bin`, `.csv`, `.md` and `.lkcrypt` files side-by-side in `LK_DIR`, and can print any of them as CSV, TSV or Markdown (`-csv`, `-tsv`, `-md`).
 - **Zero dependencies**: no `libc`, no runtime, fixed `.bss` buffers with explicit bounds checks, and no recursion or stack arrays.
@@ -76,7 +78,7 @@ The flagship **x86-64 Linux** implementation written in GNU Assembler (`as`, Int
 - **Startup banner**: ASCII art plus info lines (including SD revision and H64 hash in `lk --version`) when you open interactive mode on a terminal. Switch it with `LK_BANNER`.
 - **Hybrid interactive mode**: the first word of a line is *optional* as a command. If it is a Linux command, a builtin, or an alias/function from `~/.bashrc` or `~/.profile`, the line runs **and** is logged; otherwise it is only logged as a plain note, with no "command not found" noise. This works in basic mode **and** in taxonomy (context) mode.
 - **Own tag for shell commands**: commands are logged as `bash,"git","git add x"` (tag `bash`, context = command name).
-- **Colored output** (on a TTY): orange date, yellow tags, purple context, light-grey activity. Respects `NO_COLOR`.
+- **Colored output** (on a TTY): orange date, yellow tags, **green** context, light-grey activity, in `-csv`, `-tsv` and `-md` alike. Respects `NO_COLOR`.
 - **Race-free & concurrency safe**: `O_CREAT|O_EXCL` (mode `0600`) for new session files, symlinks rejected with `O_NOFOLLOW`, shared `flock` held per session, and every entry written with a single `write()`.
 - **Configurable taxonomy**: up to 256 `[taxonomy]` entries, from `lk.conf` and/or an optional `taxonomy.conf`, editable from inside LogKlerk with `lkset` or `lke`.
 - **Small start-up footprint**: compact ELF layout (`-z noseparate-code`, `-mx86-used-note=no`, `--build-id=none`) and hot `.bss` grouping.
@@ -130,22 +132,23 @@ lk/assembly/
     │   └── ui.inc          # banner, prompts, help text, messages
     ├── core/               # logic
     │   ├── util codec logk4 logk4w timefmt output session config tail exec lkset lineedit repl .asm
-    │   ├── style.asm       # LK_CREATION_STYLE / LK_MERGE_NAME, safe re-opening of period files   (v0.3.0)
-    │   ├── lkio.asm        # shared plumbing: tokenizer, folder scan, sort, dedupe, v4 merge writer  (v0.3.0)
-    │   ├── crypto.asm      # BLAKE2b, ChaCha20-Poly1305, Argon2id, getrandom                        (v0.3.0)
-    │   ├── lkcrypt_core.asm# .lkcrypt container, passphrase handling, stream mode                   (v0.3.0)
-    │   ├── b2b_tab.inc kat.inc   # generated BLAKE2b tables / known-answer test vectors             (v0.3.0)
+    │   ├── style.asm       # LK_CREATION_STYLE / LK_MERGE_NAME, safe re-opening of period files
+    │   ├── lkio.asm        # shared plumbing: tokenizer, folder scan, sort, dedupe, v4 merge writer
+    │   ├── crypto.asm      # BLAKE2b, ChaCha20-Poly1305, Argon2id, getrandom
+    │   ├── lkcrypt_core.asm# .lkcrypt container, passphrase handling, stream mode
+    │   ├── b2b_tab.inc kat.inc   # generated BLAKE2b tables / known-answer test vectors
     │   └── format.inc strings.inc state.inc macros.inc
     ├── assets/
     │   └── banner.txt      # startup banner, embedded at build time
+    ├── CHANGES-0.3.1.md    # release notes of this version
     └── modules/
         ├── lkloader.asm    # module manager (core: cannot be disabled)
         ├── lkc.asm         # lkc log reader (all supported formats)
         ├── lks.asm         # lks log search (needs lkc.asm)
-        ├── lkconvert.asm   # lkconvert (needs lkc.asm)                                              (v0.3.0)
-        ├── lkmerge.asm     # lkmerge   (needs lkc.asm)                                              (v0.3.0)
-        ├── lke.asm         # lke config editor                                                      (v0.3.0)
-        └── lkcrypt.asm     # lkcrypt command                                                        (v0.3.0)
+        ├── lkconvert.asm   # lkconvert (needs lkc.asm)
+        ├── lkmerge.asm     # lkmerge   (needs lkc.asm)
+        ├── lke.asm         # lke editor: config files and any log file
+        └── lkcrypt.asm     # lkcrypt command
 ```
 
 > `banner.txt` must exist, but it may be empty. Rebuild after editing it.
@@ -163,6 +166,7 @@ install -m 755 lk ~/.local/bin/lk
 **4. Check your build**
 
 ```bash
+lk --version             # should report v0.3.1
 lk lkcrypt selftest      # RFC 8439 / RFC 7693 / Argon2id known-answer tests + container round trip
 sh tools/run_tests.sh    # full suite (needs python3 with numpy, scipy and cryptography for the crypto/entropy tests)
 ```
@@ -204,8 +208,8 @@ LK_LOADER_LKS="true"
 | --- | --- | --- |
 | `LK_DIR` | Log directory (`$HOME` or a leading `~` is expanded; a trailing `/` is added; created with `mkdir -p`, mode `0700`) | `$HOME/.local/share/logklerk/` |
 | `LK_NAME_FORMAT` | Session file name pattern, computed once when the session file is created (see below). Used by `LK_CREATION_STYLE="session"` | `YYYYMMDDhhmmss` |
-| `LK_CREATION_STYLE` | *(v0.3.0)* How log files are created: `session`, `hourly`, `daily`, `monthly`, `yearly` or `unified`. Anything else becomes `session`. See [File creation styles](#file-creation-styles) | `session` |
-| `LK_MERGE_NAME` | *(v0.3.0)* File name (without extension) used by `lkmerge -a`. Letters, digits, `_`, `-`, `.` only, max 64 characters, must not start with `.`; anything else falls back to `merged` | `merged` |
+| `LK_CREATION_STYLE` | How log files are created: `session`, `hourly`, `daily`, `monthly`, `yearly` or `unified`. Anything else becomes `session`. See [File creation styles](#file-creation-styles) | `session` |
+| `LK_MERGE_NAME` | File name (without extension) used by `lkmerge -a`. Letters, digits, `_`, `-`, `.` only, max 64 characters, must not start with `.`; anything else falls back to `merged`. Do not set it to `unified` while `LK_CREATION_STYLE="unified"` (that file is always live, so `lkmerge -a` would refuse it) | `merged` |
 | `LK_DEFAULT_EXTENSION` | Session format: `logk` (binary), `csv` or `md`; anything else becomes `logk`. The old key `LK_DEFAULT_FORMAT` is still read | `logk` |
 | `LK_LOGK_VERSION` | Binary format version used when `LK_DEFAULT_EXTENSION="logk"`: `"4"` for LOGK v4, `"2"` for legacy LOGK v2 | `2` |
 | `LK_TAIL_LINES` | Lines shown after logging (0-16) | `3` |
@@ -219,11 +223,11 @@ LK_LOADER_LKS="true"
 | `LK_LKC_LINENUM` | Show line numbers in `lkc` output | `true` |
 | `LK_COLOR_DATE` | Color of the date column | `orange` |
 | `LK_COLOR_TAGS` | Color of the tags column | `yellow` |
-| `LK_COLOR_CONTEXT` | Color of the context column | `purple` |
+| `LK_COLOR_CONTEXT` | Color of the context column (*v0.3.1: default changed from `purple` to `green`; a value you set yourself still wins*) | `green` |
 | `LK_COLOR_ACTIVITY` | Color of the activity column | `grey` |
 | `LK_LOADER_<MOD>` | Enable or disable a compiled-in module (`true` / `false`) | `true` |
 
-**Colors:** `grey`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `orange`, `purple`.
+**Colors:** `grey`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `orange`, `purple`. The four column colours apply to `-csv`, `-tsv` and `-md` output of `lkc` and `lks` on a terminal.
 
 **`LK_NAME_FORMAT` tokens:** `YYYY`, `MM`, `DD`, `hh` (or `HH`), `mm`, `ss`. Anything else is literal and `/` becomes `_`. The default `YYYYMMDDhhmmss` names a session by the moment it started, so every run of `lk` gets its own file. With `LK_CREATION_STYLE="session"`, a coarser pattern such as `YYYYMMDD` still creates one new file per run; the collision suffix (`_1`, `_2`, ...) keeps names unique.
 
@@ -245,8 +249,9 @@ LK_LOADER_LKS="true"
 How non-`session` styles behave (all of them re-use the file of the current period if it exists):
 
 - **`csv`, `md` and v2 `logk`**: new rows are appended. The header is written only when the file is new. Several terminals can share the file safely (each row is one `write()`).
-- **LOGK v4**: the file is appended to **only when it is safe**: it was closed cleanly (`CLEAN` flag), was written with the same Standard Dictionary revision, is not an archive, decodes without any damage, and **no other running session holds it**. Otherwise `lk` uses `YYYYMMDD_1.logk`, `YYYYMMDD_2.logk`, ... so a killed session never gets new data written behind a possibly torn frame, and two live terminals never interleave frames. Each appended session starts with a `SYNC` frame and its own dictionary, so no state from the earlier session is needed.
+- **LOGK v4**: the file is appended to **only when it is safe**: it was closed cleanly (`CLEAN` flag), was written with the same Standard Dictionary revision, is not an archive, decodes without any damage, and **no other running session holds it**. Otherwise `lk` uses `YYYYMMDD_1.logk`, `YYYYMMDD_2.logk`, ... so a killed session never gets new data written behind a possibly torn frame, and two live terminals never interleave frames. Each appended session starts with a `SYNC` frame and its own, freshly emptied dictionary, so no state from the earlier session is needed.
 - You can merge the `_N` leftovers later with `lkmerge`.
+- To edit a period file (including `unified.logk`) use [`lke <file>`](#editing-with-lke): your own session releases it and re-opens it automatically.
 
 ### Taxonomy in a separate file (`taxonomy.conf`)
 
@@ -265,7 +270,7 @@ Both files are read together, so keys from `lk.conf` and `taxonomy.conf` are all
 In interactive mode on a terminal, LogKlerk prints `banner.txt` (embedded into the binary at build time) and info lines such as:
 
 ```text
-| LogKlerk (LK) Assembly Binary (.logk) v0.3.0 |
+| LogKlerk (LK) Assembly Binary (.logk) v0.3.1 |
 ```
 
 Run `lk --version` to check the version, active modules, and the embedded Standard Dictionary revision and H64 hash (`rev 1: 1fbe6679e9ea3db8`). Turn the startup banner off with `LK_BANNER="false"` in `[settings]`. It is never printed for one-shot (`lk <text>`) or piped use.
@@ -278,10 +283,10 @@ lk                                # Interactive mode (exit, quit, or Ctrl-D to q
 lk <key> <text...>                # Log with context from [taxonomy]
 lk lkc [all|filter|<file>] [asc|desc] [-csv|-tsv|-md]   # Read logs (default: today, local time)
 lk lks <newest|oldest> [period] [filter...] [-csv|-tsv|-md]   # Search logs (short: lk lksn / lk lkso)
-lk lkconvert <from> <to> <file|dir>... [-d DIR]          # Convert logs between formats
+lk lkconvert <from> <to> <file|dir>... [-d DIR] [-n]     # Convert logs between formats
 lk lkmerge <file|dir>... [-d OUT.logk]                   # Merge files into one .logk
 lk lkmerge -h|-t|-m|-y|-a [logk|csv|md|all]              # Merge by period
-lk lke <conf|taxonomy>            # Edit lk.conf / taxonomy.conf
+lk lke <conf|taxonomy|FILE>       # Edit lk.conf / taxonomy.conf / any log file
 lk lkcrypt <enc|dec|stream|selftest> ...                 # .lkcrypt encryption
 lk lkset taxonomy key="Value"     # Add or change a taxonomy entry in lk.conf
 lk lkloader list|refresh|<mod>    # Manage compiled-in modules
@@ -335,7 +340,7 @@ Notes:
 - History holds the last 64 lines of the **current session**; blank lines and immediate repeats are not stored.
 - Raw terminal mode is active only while you type; it is restored before any command runs, so child programs behave normally.
 - Because the terminal's signal handling is off while typing, `Ctrl+C` cancels the input instead of killing `lk`, and `Ctrl+Z` is ignored. Use `exit`, `quit` or `Ctrl+D` to leave.
-- Repainting is single-row: a line longer than the terminal width is not repainted across rows.
+- **Wrapped lines (v0.3.1):** repainting is multi-row. The editor reads the terminal width, remembers which row the cursor is on, climbs back to the first row of the input, rewrites prompt + text, clears the rest of the screen and puts the cursor back. A line longer than the terminal width can be edited anywhere (insert, delete, history, `Ctrl+L`) without leaving stale copies, and resizing the window is picked up at the next repaint. Every Unicode code point counts as one column, so wide CJK / emoji glyphs may misalign.
 - If raw mode cannot be enabled, or input is piped, LogKlerk falls back to the plain line reader.
 
 ### Managing Modules with `lkloader`
@@ -348,7 +353,7 @@ lkloader lkc true         # Enable lkc
 lkloader lkc check        # Print true / false
 ```
 
-`lkloader` itself is a core module and cannot be disabled. The v0.3.0 modules (`lkconvert`, `lkmerge`, `lke`, `lkcrypt`) are toggled the same way (`LK_LOADER_LKMERGE="false"`, ...). `lkconvert` and `lkmerge` reuse the `lkc` reader code, so `lkc.asm` must be compiled in.
+`lkloader` itself is a core module and cannot be disabled. The `lkconvert`, `lkmerge`, `lke` and `lkcrypt` modules are toggled the same way (`LK_LOADER_LKMERGE="false"`, ...). `lkconvert` and `lkmerge` reuse the `lkc` reader code, so `lkc.asm` must be compiled in.
 
 ### Reading with `lkc`
 
@@ -364,11 +369,13 @@ lkc 2026112814           # An hour            (up to YYYYMMDDhhmmss)
 lkc 20261101-20261128    # An inclusive range (from-to)
 lkc 20261128 desc        # Newest file first (default: asc)
 lkc all -tsv             # Output as TSV (-csv is the default, -md for a Markdown outline)
-lkc /srv/logk/test/20261203221349.logk   # one specific file (v0.3.0)
+lkc /srv/logk/test/20261203221349.logk   # one specific file
 lkc ~/old/notes.md -tsv                  # any supported file, any output mode
 ```
 
 `all` cannot be combined with a date filter. Filters are prefix matches against the timestamp. An argument that contains a `/` or ends in `.logk`, `.csv`, `.md`, `.bin` or `.lkcrypt` is read as a file path instead of a period. For a `.lkcrypt` file the passphrase is asked on the terminal (or taken from `LK_KEY`).
+
+On a terminal all three output modes (`-csv`, `-tsv`, `-md`) are coloured per column (date orange, tags yellow, context green, activity grey). Redirected or piped output is always plain.
 
 ### Searching with `lks`
 
@@ -428,10 +435,8 @@ lks newest "git" "commit"    # long form of lksn
 
 ### Converting with `lkconvert`
 
-*(new in v0.3.0)*
-
 ```text
-lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-k KEYFILE | --pass-fd N]
+lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-n] [-k KEYFILE | --pass-fd N]
 ```
 
 | Argument | Values |
@@ -440,6 +445,7 @@ lkconvert <from> <to> <file|dir>... [-d DIR] [-f] [-k KEYFILE | --pass-fd N]
 | `to` | `csv`, `md`, `tsv`, `logk` (a LOGK v4 file), `lkcrypt` (encrypted `.logk`) |
 | `-d DIR` | Write the results into `DIR` (created if missing). Without it, each output is written next to its input |
 | `-f` | Overwrite existing outputs. Without it an existing output is skipped with a message |
+| `-n` | *(v0.3.1)* Keep duplicate rows. By default rows identical down to the second (same tag, context and activity) are collapsed into one |
 
 Each input produces one output with the same base name and the new extension. Outputs are written to `name.ext.tmp` and renamed when complete, so a failed conversion never leaves a half-written file.
 
@@ -450,17 +456,17 @@ lkconvert logk md  /srv/logk/20261203192734.logk -d ~/notes       # Markdown out
 lkconvert csv logk ~/old/export.csv -d /srv/logk                  # import a CSV as a LOGK v4 file
 lkconvert logk lkcrypt /srv/logk -d /srv/vault -k ~/.lk.key       # encrypt a whole folder
 lkconvert lkcrypt csv /srv/vault/20261203.lkcrypt -d /tmp         # decrypt + convert in one step
+lkconvert csv logk dirty.csv -d /srv/logk -n                      # convert and keep every duplicate
 ```
 
 Notes:
 
 - CSV, TSV and Markdown output is exactly what `lkc -csv` / `-tsv` / `-md` prints (without line numbers or colours), so it round-trips through `lkc` and back into `lkconvert`. Multi-day files get a new `- # [[date]]` heading in Markdown whenever the day changes.
+- **Duplicates (v0.3.1):** text and `logk` outputs are sorted by time and de-duplicated. The summary says how many rows were dropped: `[+] a.csv -> a.logk (4 rows, 2 duplicate rows dropped)`. A row that differs in even one second, or in one character of a long activity, is kept. Converting to `lkcrypt` de-duplicates first when the source contains duplicates (the encrypted file then holds a LOGK v4 copy); a source without duplicates is encrypted byte for byte as before.
 - A source with no readable rows is not converted (you get a message instead of an empty file).
 - `to logk` rewrites the rows as one LOGK v4 file, sorted by time; see the `lkmerge` notes below for what v4 can and cannot hold.
 
 ### Merging with `lkmerge`
-
-*(new in v0.3.0)*
 
 `lkmerge` combines many logs into **one LOGK v4 file**, sorted by time, in either of two ways.
 
@@ -495,8 +501,9 @@ The optional **type word** after the flags chooses which files are read from a f
 
 How it behaves:
 
-- **Safe writes**: the merged file is written as `TARGET.tmp`, fsync'ed and renamed over the target. If anything fails, nothing changes. A target that a running session is writing (including this very session's file) is refused, so `lkmerge -t` with `daily` style will not clobber the file you are logging to; pick another with `-d`.
-- **Re-running is safe**: the target may also be one of the inputs (`lkmerge -t` finds `YYYYMMDD.logk` in the folder and folds it in). A row is dropped as a duplicate only when an identical row (same second, tag, context and activity) comes from a **different** file, so merging again never grows the file, while genuine identical rows inside one file are all kept. `-n` turns this off.
+- **Safe writes**: the merged file is written as `TARGET.tmp`, fsync'ed and renamed over the target. If anything fails, nothing changes. A target that a running session is writing (including this very session's file) is refused, so `lkmerge -t` with `daily` style will not clobber the file you are logging to; pick another with `-d`. The same applies to `lkmerge -a` when `LK_MERGE_NAME` equals the name of your live file, for example `unified` with `LK_CREATION_STYLE="unified"`: set a different `LK_MERGE_NAME`, or use `-d`.
+- **Re-running is safe**: the target may also be one of the inputs (`lkmerge -t` finds `YYYYMMDD.logk` in the folder and folds it in).
+- **Duplicates (v0.3.1):** a row is dropped when an earlier row has the same second, tag, context and activity (byte for byte), **whichever file it comes from, including the same file**. Merging again never grows the file, and a file that already contains duplicates is cleaned the next time it is merged. Rows that differ by one second, or by the last character of a long activity, are different rows. Previously, identical rows inside one file were all kept and same-second runs over 512 rows were not checked at all. `-n` turns de-duplication off.
 - **Time is preserved**: rows are stored as civil time with zone offset 0, so `lkc` shows exactly the timestamps you saw originally.
 - **v4 limits**: rows dated before 2020-01-01, tag+context over 1024 bytes or activity over 4096 bytes cannot be stored in v4 and are counted as "skipped" in the summary. At most about 1,048,576 rows / 64 MiB of text can be merged in one run; beyond that nothing is written. Split big merges with `-y`, `-m`, `-t` or `-h`.
 - **Encrypted inputs**: `.lkcrypt` files found by scanning a *folder* are only read when you use the type word `lkcrypt` (so merged output never quietly becomes plaintext). Files you name explicitly are always read.
@@ -507,20 +514,44 @@ Summary line:
 [+] lkmerge: 2 files, 4 rows -> /srv/logk/20261203.logk  (duplicates dropped: 0, unusable rows skipped: 0)
 ```
 
-### Editing config with `lke`
-
-*(new in v0.3.0)*
+### Editing with `lke`
 
 ```bash
-lke conf          # edit ~/.config/logklerk/lk.conf, then reload it
-lke taxonomy      # edit ~/.config/logklerk/taxonomy.conf (only if that file exists), then reload it
+lke conf                                    # edit ~/.config/logklerk/lk.conf, then reload it
+lke taxonomy                                # edit ~/.config/logklerk/taxonomy.conf (only if it exists), then reload
+lke /srv/logk/LOGK-v4.3/unified.logk        # edit any log file (v0.3.1)
+lke unified                                 # same, by name inside LK_DIR (.logk may be left out)
+lke ~/old/notes.md                          # text files open directly
 ```
 
-The editor is `$VISUAL`, then `$EDITOR`, then `vi`. After you quit the editor, the configuration (and taxonomy) is reloaded immediately, so new taxonomy keys, colours and module switches apply to the running session. A changed `LK_CREATION_STYLE` or `LK_DIR` takes effect for the **next** log file; the file already open keeps being written. If you have no `taxonomy.conf`, `lke taxonomy` tells you so and points to `lke conf` (the `[taxonomy]` section in `lk.conf`).
+The editor is `$VISUAL`, then `$EDITOR`, then `vi`.
+
+**Config files.** After you quit the editor, the configuration (and taxonomy) is reloaded immediately, so new taxonomy keys, colours and module switches apply to the running session. A changed `LK_CREATION_STYLE` or `LK_DIR` takes effect for the **next** log file; the file already open keeps being written. If you have no `taxonomy.conf`, `lke taxonomy` tells you so and points to `lke conf` (the `[taxonomy]` section in `lk.conf`).
+
+**Log files (v0.3.1).** `lke <file>` accepts an absolute path, `~/...`, a path relative to the current directory, or a name inside `LK_DIR`. What happens depends on the file:
+
+| File | What `lke` does |
+| --- | --- |
+| Binary `.logk` (v1-v4), `.bin` | Decodes it to a temporary CSV (`date,tags,context,activity`, mode `0600`, next to the file), opens that in the editor, then re-encodes the result as **LOGK v4** |
+| `.csv`, `.md`, `.tsv`, any other text file | Opens it directly in the editor |
+| `.lkcrypt` | Refused: decrypt it first with `lkcrypt dec`, edit the result, encrypt again |
+
+While editing a binary log you can change the text of a row, change its timestamp, delete rows, or add rows as new CSV lines (`20261201120000,gg,"Googling","my note"`). When the editor exits:
+
+- If the text did not change, the file is left alone (`[=] lke: no changes`).
+- Otherwise rows are sorted by time, rows identical down to the second (same tag, context, activity) are collapsed, and the file is rewritten. The previous version is kept as `<file>.lke.bak` (one backup, replaced on every edit).
+- If the edited text has no usable rows, or the write fails, the original file is kept or put back.
+- Lines that do not start with a 14-digit timestamp are ignored, so keep the header and the CSV quoting intact.
+- Editing a v1/v2 `.logk` turns it into a v4 file (the summary says "saved N rows as LOGK v4").
+
+```text
+[+] lke: saved 3 rows as LOGK v4, duplicates dropped: 1
+    backup: /srv/logk/LOGK-v4.3/unified.logk.lke.bak
+```
+
+**Editing your own live file.** With `LK_CREATION_STYLE="unified"` (or any style where today's file is the one you are writing), `lke` finishes and releases the session's handle, rewrites the file, and the session re-opens it on the next logged row, so everything you type afterwards still lands in the edited file. A file held by **another** running `lk` is refused (`file is in use by another running lk session`); close that session first.
 
 ### Encryption with `lkcrypt`
-
-*(new in v0.3.0)*
 
 `.lkcrypt` is an encrypted container for `.logk` files. It is implemented in assembly (`core/crypto.asm`, `core/lkcrypt_core.asm`) with **ChaCha20-Poly1305** (RFC 8439) for authenticated encryption and **Argon2id** (RFC 9106, v1.3) for password hashing, plus **BLAKE2b** for key separation and header masking, and `getrandom(2)` for all randomness. No libc, no external crypto library.
 
@@ -566,6 +597,7 @@ body   = logk bytes | 16..143 random jitter bytes | jitter length
 - The random jitter hides the exact log size.
 - Secrets longer than 64 bytes are hashed to 32 bytes for the header mask (a BLAKE2b key limit); the full secret still goes into Argon2id.
 - Argon2id's memory is wiped before it is released.
+- `lkcrypt enc` encrypts the file's bytes exactly as they are (decrypting returns the identical file). Duplicate rows are only collapsed when you go through `lkconvert <from> lkcrypt`; clean a file first with `lkmerge` or `lke` if you want `lkcrypt enc` to carry a de-duplicated log.
 
 > **Not interchangeable with the Rust `lkcrypt-v5-2` tool.** The outer design and security parameters are the same, but the version byte is 6 and the payload is the raw `.logk` bytes (a `.logk` is already compact, so there is no LZMA stage). Files from the two tools cannot open each other.
 
@@ -629,20 +661,22 @@ date,tags,context,activity
 
 When `LK_DEFAULT_EXTENSION="csv"` the session file is plain CSV in that shape (`context` and `activity` always quoted, internal `"` doubled, CR/LF replaced by spaces). With `"md"` it is a Markdown outline (`- HH:MM:SS - [[tag]] >> context :: activity`).
 
+**Two rows are "the same row"** (for `lkmerge`, `lkconvert` and `lke`) only when all of these are equal: the timestamp down to the second, the tag, the context and the whole activity text. If the second differs, they are different rows.
+
 ### LOGK v4 & v3 Binary Formats
 
 #### LOGK v4 (`LK_LOGK_VERSION="4"`)
 
 LOGK v4 is a high-density binary format designed for session logging and long-term archival:
 
-- **Header & lifecycle**: starts with a v4 header carrying session metadata and counters patched every 64 rows. Holds a shared `flock` for the session and sets the `CLEAN` flag on normal exit (if killed with `SIGKILL`/`SIGTERM`, the file remains valid and readable without `CLEAN`). *(v0.3.0)* Period-style creation and `lkmerge` rely on `CLEAN` and on the lock to decide whether a file may be appended to or replaced.
+- **Header & lifecycle**: starts with a v4 header carrying session metadata and counters patched every 64 rows. Holds a shared `flock` for the session and sets the `CLEAN` flag on normal exit (if killed with `SIGKILL`/`SIGTERM`, the file remains valid and readable without `CLEAN`). Period-style creation, `lkmerge` and `lke` rely on `CLEAN` and on the lock to decide whether a file may be appended to or replaced.
 - **Frame types**:
   - `REC`: encodes delta time (`DT`, with absolute `DT=11` fallback if the system clock steps backwards), running-status context (omitted when unchanged from the previous row), and tokenized payload.
-  - `DEF`: interns repeated strings (≥ 12 bytes in token form, up to 1,536 per session, activity ≤ 4096 B, tag+context ≤ 1024 B) keyed by 64-bit `h64` / 48-bit `ptr48` hashes.
-  - `SYNC`: emitted when the local timezone offset or DST rules change, resetting time/tz/running context while preserving the file-wide `DEF` dictionary. *(v0.3.0)* Also the first frame of every session that appends to an existing v4 file.
+  - `DEF`: interns repeated strings (≥ 12 bytes in token form, up to 1,536 per session, activity ≤ 4096 B, tag+context ≤ 1024 B) keyed by 64-bit `h64` / 48-bit `ptr48` hashes. **The writer's dictionary is emptied whenever a new file or append session starts (v0.3.1)**, so a `CA48` pointer is only ever written after its `DEF` in the same file. A pointer whose `DEF` is missing is shown by the reader as `⟨undef:xxxxxxxxxxxx⟩`; files written by v0.3.0 could contain such rows when `lkconvert`, `lkmerge` or a new period file ran in a session that had already logged a custom context.
+  - `SYNC`: emitted when the local timezone offset or DST rules change, resetting time/tz/running context while preserving the file-wide `DEF` dictionary. Also the first frame of every session that appends to an existing v4 file.
   - `PAD` & archive footers: skipped cleanly by the reader (`ARCHIVE` flag supported).
 - **Token grammar & Standard Dictionary rev 1**: tokens reference built-in entries via `SD-1` / `SD-2` / `SD-3` (`sd/rev1.tsv`, 776 entries covering common shell commands, flags, paths, contexts, and words; rev 1 hash `1fbe6679e9ea3db8`), `LIT` (6-bit packed text, LSB-first), or `CA48` (48-bit pointer to a session `DEF`). In synthetic repetition-heavy benchmarks (500 rows), v4 compresses 32,166 B of CSV down to **4,967 B (15.4%)**.
-- **Scope note**: the Assembly build writes live session files, merged files (`lkmerge`) and converted files (`lkconvert ... logk`) as ordinary v4 sessions, and *reads* v4 archives and footers. Offline archive building (`lk compact`, footer writing, `vault.logkx`) is still reserved for the Rust toolchain.
+- **Scope note**: the Assembly build writes live session files, merged files (`lkmerge`), converted files (`lkconvert ... logk`) and edited files (`lke`) as ordinary v4 sessions, and *reads* v4 archives and footers. Offline archive building (`lk compact`, footer writing, `vault.logkx`) is still reserved for the Rust toolchain.
 
 #### LOGK v3 (from v0.1.0)
 
@@ -650,14 +684,23 @@ A v3 `.logk` file starts with a 64-byte header (`LOGKLERK\x03\x00`), followed by
 
 All `.logk` versions (v1, v2, v3, v4), `.bin`, `.csv`, `.md` and `.lkcrypt` remain readable by `lkc` and `lks` in the same `LK_DIR`.
 
+### Upgrading to v0.3.1
+
+- Rebuild using `sh tools/build.sh` (or `make`). No new source files; the changes are in `core/lineedit.asm`, `core/lkio.asm`, `core/logk4w.asm`, `core/style.asm`, `core/output.asm`, `core/state.inc`, `config/theme.inc`, `config/ui.inc`, `modules/lke.asm`, `modules/lkc.asm`, `modules/lkconvert.asm` and `modules/lkmerge.asm`.
+- **Nothing to migrate.** Formats are unchanged; existing logs, `lk.conf` and `.lkcrypt` files keep working.
+- **Colour:** the context column is green now. If you prefer the old look, set `LK_COLOR_CONTEXT="purple"` under `[settings]`.
+- **Duplicates:** `lkmerge` and `lkconvert` now collapse rows that are identical down to the second. If you relied on keeping identical rows inside one file, pass `-n`.
+- **`⟨undef:…⟩` rows already in your files** cannot be repaired automatically, because the original text was never stored. Re-create the file from its source (the original session files, CSV or Markdown) with v0.3.1, or fix single rows with `lke`.
+- `unified.logk` + `lkmerge -a`: keep `LK_MERGE_NAME` different from `unified`, because `unified.logk` is always the live file of the running session. To clean up `unified.logk` itself, use `lke unified`.
+
 ### Upgrading to v0.3.0
 
-- Rebuild using `sh tools/build.sh` (or `make`). If your `src/modules.inc` is generated by `scripts/genmods.sh`, regenerate it so the four new modules are picked up.
+- Rebuild using `sh tools/build.sh` (or `make`). If your `src/modules.inc` is generated by `scripts/genmods.sh`, regenerate it so the four v0.3.0 modules are picked up.
 - New files in `src/core/`: `style.asm`, `lkio.asm`, `crypto.asm`, `lkcrypt_core.asm` (+ generated `b2b_tab.inc`, `kat.inc`). New modules in `src/modules/`: `lkconvert.asm`, `lkmerge.asm`, `lke.asm`, `lkcrypt.asm`.
 - **Nothing changes unless you ask for it**: the defaults (`LK_CREATION_STYLE="session"`, `LK_MERGE_NAME="merged"`) behave exactly like v0.2.0, and existing logs need no migration. The new keys are optional; add them under `[settings]` in `~/.config/logklerk/lk.conf` if you want them.
 - `lkc -md` now starts a new `- # [[date]]` heading when the day changes (previously every row was filed under the first day's heading, which broke multi-day Markdown export).
 - If you used `lkc` to read an *old* log file by copying it into `LK_DIR`, you can now read it in place with `lkc /path/to/file`.
-- To write new `.logk` sessions in **LOGK v4**, add `LK_LOGK_VERSION="4"`. Leaving it unset keeps `"2"` as the default writer format while still reading v1-v4 files seamlessly. Note that `lkmerge` and `lkconvert ... logk` always write v4, whatever `LK_LOGK_VERSION` says.
+- To write new `.logk` sessions in **LOGK v4**, add `LK_LOGK_VERSION="4"`. Leaving it unset keeps `"2"` as the default writer format while still reading v1-v4 files seamlessly. Note that `lkmerge`, `lkconvert ... logk` and `lke` (on binary logs) always write v4, whatever `LK_LOGK_VERSION` says.
 
 ---
 
@@ -1041,7 +1084,7 @@ The Rust and Shell versions both write plain Markdown files in the same `YYYY/YY
 
 3. Open a few days with `lkc <date>` and confirm they look right before relying on it.
 
-Within the Assembly version, upgrading across `.logk` format revisions (`v1` → `v2` → `v3` → `v4`) requires no migration: `lkc` and `lks` automatically detect and decode all versions in the same `LK_DIR`. To move a Markdown or CSV vault *into* the Assembly format, use `lkconvert md logk <folder> -d <LK_DIR>` or `lkconvert csv logk ...` (v0.3.0), and `lkconvert logk md|csv ...` to go the other way.
+Within the Assembly version, upgrading across `.logk` format revisions (`v1` → `v2` → `v3` → `v4`) requires no migration: `lkc` and `lks` automatically detect and decode all versions in the same `LK_DIR`. To move a Markdown or CSV vault *into* the Assembly format, use `lkconvert md logk <folder> -d <LK_DIR>` or `lkconvert csv logk ...`, and `lkconvert logk md|csv ...` to go the other way. Duplicate rows are collapsed on the way in; add `-n` to keep them.
 
 Config files, tags and commands are **not** shared across the Assembly, Rust, and Shell implementations: re-create your aliases in `lk.conf` (or `taxonomy.conf`) for Assembly, or with `lkset` / `lkfiles` in Rust. Likewise, `.lkcrypt` files made by the Assembly build and by the Rust `lkcrypt` tool are **not** interchangeable (see [Encryption with `lkcrypt`](#encryption-with-lkcrypt)).
 
