@@ -6,6 +6,7 @@
         .include "modules/lke.asm"
         .include "modules/lkmerge.asm"
         .include "modules/lks.asm"
+        .include "modules/lkstat.asm"
         .section .rodata
         .balign 8
 lk_mod_table:
@@ -16,5 +17,6 @@ lk_mod_table:
         .quad lkmod_hdr_lke
         .quad lkmod_hdr_lkmerge
         .quad lkmod_hdr_lks
+        .quad lkmod_hdr_lkstat
         .quad 0
         .text

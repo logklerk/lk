@@ -570,6 +570,8 @@ mrg_nmap:       .skip 8
 mrg_src:        .skip 8
 mrg_full:       .skip 8
 mrg_nodedupe:   .skip 8
+        .balign 16
+mrg_htab:       .skip 4<<21                 # dedupe hash table (2^21 slots of u32)
 mrg_dropped:    .skip 8
 mrg_skipped:    .skip 8
 mrg_written:    .skip 8
@@ -858,10 +860,52 @@ mrg_bytes_eq:
         xor     eax, eax
         ret
 
-# mrg_dedupe(rdi=n) -> rax = new n.  The match arena is sorted by time.  A row is a duplicate when
-# an earlier kept row has the SAME second (the whole ts key), the same tag, the same context and the
-# same activity text byte for byte - wherever it comes from (another file or the same file).
-# Rows that differ in even one second are different rows.  Compaction is in place (write <= read).
+# mrg_hash(rdi=rec) -> rax = 64-bit FNV-1a over ts key, tag, context and activity (fields separated by
+# bytes that never occur in UTF-8, so "ab"+"c" and "a"+"bc" hash differently)
+mrg_hash:
+        mov     rax, 0xcbf29ce484222325
+        mov     r8, 0x100000001b3
+        mov     rcx, [rdi+MR_TS_KEY]
+        mov     r9d, 8
+.Lmh_k:
+        movzx   edx, cl
+        xor     rax, rdx
+        imul    rax, r8
+        shr     rcx, 8
+        dec     r9d
+        jnz     .Lmh_k
+        mov     rsi, [rdi+MR_TAG_PTR]
+        mov     ecx, [rdi+MR_TAG_LEN]
+        mov     r10d, 0xFF
+        call    mrg_hash_run
+        mov     rsi, [rdi+MR_CTX_PTR]
+        mov     ecx, [rdi+MR_CTX_LEN]
+        mov     r10d, 0xFE
+        call    mrg_hash_run
+        mov     rsi, [rdi+MR_ACT_PTR]
+        mov     ecx, [rdi+MR_ACT_LEN]
+        mov     r10d, 0xFF
+        call    mrg_hash_run
+        ret
+mrg_hash_run:                               # rax = hash, rsi/ecx = bytes, r10 = separator; keeps rdi, r8
+        test    ecx, ecx
+        jz      .Lhr_s
+.Lhr_l:
+        movzx   edx, byte ptr [rsi]
+        xor     rax, rdx
+        imul    rax, r8
+        inc     rsi
+        dec     ecx
+        jnz     .Lhr_l
+.Lhr_s:
+        xor     rax, r10
+        imul    rax, r8
+        ret
+
+# mrg_dedupe(rdi=n) -> rax = new n.  Any row identical to an earlier kept row (same second, tag,
+# context and activity, byte for byte) is dropped, whichever file it came from.  A row that differs
+# even by one second is a different row.  Linear time: open-addressing hash table of kept rows.
+# Compaction is in place (write <= read); the match arena stays in time order.
 mrg_dedupe:
         push    rbx
         push    rbp
@@ -872,10 +916,24 @@ mrg_dedupe:
         sub     rsp, 24
         mov     [rsp], rdi                  # n
         mov     r12, [rip+match_arena_ptr]
+        # table size: power of two >= 2n, 1024 .. 2^21 slots
+        mov     ebx, 1024
+        lea     rdx, [rdi+rdi]              # want slots >= 2n so a free slot always exists
+.Lmd_sz:
+        cmp     rbx, rdx
+        jae     .Lmd_szd
+        cmp     ebx, 1<<21
+        jae     .Lmd_szd
+        add     ebx, ebx
+        jmp     .Lmd_sz
+.Lmd_szd:
+        mov     [rsp+16], rbx               # slots
+        lea     rdi, [rip+mrg_htab]
+        mov     rcx, rbx
+        xor     eax, eax
+        rep stosd                           # empty table
         xor     r13d, r13d                  # read position
         xor     r14d, r14d                  # write position
-        xor     ebx, ebx                    # first kept slot of the current same-second run
-        mov     r15, -1                     # ts key of the current run
 .Lmd_row:
         cmp     r13, [rsp]
         jae     .Lmd_done
@@ -883,27 +941,39 @@ mrg_dedupe:
         shl     rax, 6
         add     rax, [rip+rec_arena_ptr]
         mov     [rsp+8], rax                # candidate record
-        mov     rax, [rax+MR_TS_KEY]
-        cmp     rax, r15
-        je      .Lmd_same_run
-        mov     r15, rax
-        mov     rbx, r14                    # new second: nothing kept in it yet
-.Lmd_same_run:
-        mov     rbp, rbx
-.Lmd_cmp:
-        cmp     rbp, r14
-        jae     .Lmd_keep
-        mov     eax, [r12+rbp*4]
+        mov     rdi, rax
+        call    mrg_hash
+        mov     rcx, [rsp+16]
+        dec     rcx
+        mov     rbp, rax
+        and     rbp, rcx                    # slot
+.Lmd_probe:
+        lea     rax, [rip+mrg_htab]
+        mov     eax, [rax+rbp*4]
+        test    eax, eax
+        jz      .Lmd_keep                   # free slot: first time we see this row
+        dec     eax                         # write position of the kept row in this slot
+        mov     eax, [r12+rax*4]
         shl     rax, 6
         add     rax, [rip+rec_arena_ptr]
         mov     rdi, rax
         mov     rsi, [rsp+8]
+        mov     rdx, [rdi+MR_TS_KEY]
+        cmp     rdx, [rsi+MR_TS_KEY]
+        jne     .Lmd_next
         call    mrg_same
         test    eax, eax
         jnz     .Lmd_drop
+.Lmd_next:
         inc     rbp
-        jmp     .Lmd_cmp
+        mov     rcx, [rsp+16]
+        dec     rcx
+        and     rbp, rcx
+        jmp     .Lmd_probe
 .Lmd_keep:
+        lea     rax, [r14+1]
+        lea     rcx, [rip+mrg_htab]
+        mov     [rcx+rbp*4], eax
         mov     eax, [r12+r13*4]
         mov     [r12+r14*4], eax
         inc     r14

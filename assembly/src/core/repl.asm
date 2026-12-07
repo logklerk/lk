@@ -243,6 +243,8 @@ handle_line:
         je      .Lhl_n15
         cmp     ebx, 16
         je      .Lhl_n16
+        cmp     ebx, 17
+        je      .Lhl_n17
         cmp     ebx, 8
         jae     .Lhl_lks
         jmp     .Lhl_plain
@@ -254,6 +256,9 @@ handle_line:
         jmp     .Lhl_gen
 .Lhl_n15:
         lea     rdi, [rip+s_lke]
+        jmp     .Lhl_gen
+.Lhl_n17:
+        lea     rdi, [rip+s_lkstat]
         jmp     .Lhl_gen
 .Lhl_n16:
         lea     rdi, [rip+s_lkcrypt]
@@ -599,6 +604,44 @@ detect_tty:
 .Ldt_ret:
         ret
 
+# The prompt shows the time it was drawn: lk YYYYMMDDhhmmss >   /   lk [[key]] YYYYMMDDhhmmss >
+# (the stamp is taken once per prompt by prompt_stamp, so repaints while typing do not change it)
+prompt_stamp:
+        lea     rdi, [rip+pstamp]
+        call    fmt_time
+        mov     byte ptr [rip+pstamp+14], 0
+        ret
+
+# a dim rule between the history above and the line being typed
+print_sep:
+        cmp     qword ptr [rip+out_tty], 0
+        je      .Lps_ret
+        cmp     qword ptr [rip+color_on], 0
+        je      .Lps_pl
+        lea     rdi, [rip+s_dim]
+        call    out_cstr
+.Lps_pl:
+        push    rbx
+        call    le_getw                     # the rule never wraps on a narrow terminal
+        mov     rbx, [rip+le_w]
+        cmp     rbx, 43
+        jbe     .Lpsep_n
+        mov     ebx, 43
+.Lpsep_n:
+        mov     edi, '-'
+        call    out_ch
+        dec     ebx
+        jnz     .Lpsep_n
+        mov     edi, 10
+        call    out_ch
+        pop     rbx
+        cmp     qword ptr [rip+color_on], 0
+        je      .Lps_ret
+        lea     rdi, [rip+s_reset]
+        call    out_cstr
+.Lps_ret:
+        ret
+
 print_prompt:
         cmp     qword ptr [rip+out_tty], 0
         je      .Lpp_ret
@@ -606,7 +649,7 @@ print_prompt:
         jne     .Lpp_mode
         lea     rdi, [rip+s_prompt]
         call    out_cstr
-        jmp     .Lpp_fl
+        jmp     .Lpp_ts
 .Lpp_mode:
         lea     rdi, [rip+s_pm1]
         call    out_cstr
@@ -614,7 +657,11 @@ print_prompt:
         call    out_cstr
         lea     rdi, [rip+s_pm2]
         call    out_cstr
-.Lpp_fl:
+.Lpp_ts:
+        lea     rdi, [rip+pstamp]
+        call    out_cstr
+        lea     rdi, [rip+s_pm3]
+        call    out_cstr
         call    out_flush
 .Lpp_ret:
         ret
@@ -719,6 +766,9 @@ _start:
         je      .Lst_loop
         call    print_banner
 .Lst_loop:
+        call    print_sep
+.Lst_loop2:
+        call    prompt_stamp
         call    print_prompt
         call    read_line
         test    rax, rax
@@ -734,7 +784,7 @@ _start:
         # trim trailing blanks
 .Lst_trim:
         test    rdx, rdx
-        jz      .Lst_loop
+        jz      .Lst_loop2                  # bare Enter: new prompt line, no extra rule
         movzx   eax, byte ptr [rsi+rdx-1]
         cmp     al, ' '
         je      .Lst_tr1

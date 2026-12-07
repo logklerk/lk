@@ -40,6 +40,13 @@ v4w_flg:        .skip 8                     # bit0 need ctx DEF, bit1 need paylo
 v4_ovr:         .skip 8                     # != 0: row clock is injected (lkmerge/lkconvert)
 v4_ovr_t:       .skip 8
 v4_ovr_tz:      .skip 8
+        # SD first-byte index: NOT inside the v4w_tab..v4_ovr_tz range that mrg_save copies
+sdi_ready:      .skip 8                     # 1 once the SD first-byte index is built
+        .balign 4
+sdi_off:        .skip 260*4
+sdi_cur:        .skip 256*4
+sdi_ids:        .skip SD_TEXTN*2+8
+        .balign 8
         .section .rodata
 v4w_ctxids:     .byte 0, 2, 3
         .text
@@ -191,18 +198,29 @@ v4_sd_match:
         push    r12
         push    r13
         push    r14
+        push    r15
         push    rdi
+        cmp     qword ptr [rip+sdi_ready], 0
+        jne     .Lv4sm_go
+        push    rsi
+        push    rcx
+        call    sdi_build                   # first call only: index the SD text entries by first byte
+        pop     rcx
+        pop     rsi
+.Lv4sm_go:
         xor     eax, eax
         xor     r12d, r12d
-        lea     r8, [rip+sd_textids]
         lea     r9, [rip+sd_tab]
         lea     r10, [rip+sd_text]
+        lea     r15, [rip+sdi_ids]
         movzx   r11d, byte ptr [rsi]
-        xor     ebx, ebx
+        lea     rdx, [rip+sdi_off]
+        mov     ebx, [rdx+r11*4]            # candidates: entries whose text starts with this byte,
+        mov     r8d, [rdx+r11*4+4]          # in the original (lowest id first) order
 .Lv4sm_lp:
-        cmp     ebx, SD_TEXTN
+        cmp     ebx, r8d
         jae     .Lv4sm_done
-        movzx   edx, word ptr [r8+rbx*2]
+        movzx   edx, word ptr [r15+rbx*2]
         inc     ebx
         lea     rdi, [r9+rdx*8]
         movzx   ebp, word ptr [rdi+4]
@@ -222,8 +240,6 @@ v4_sd_match:
         jb      .Lv4sm_lp
         mov     r13d, [rdi]
         add     r13, r10                    # text ptr
-        cmp     byte ptr [r13], r11b
-        jne     .Lv4sm_lp
         xor     r14d, r14d
 .Lv4sm_cmp:
         cmp     r14d, ebp
@@ -240,10 +256,74 @@ v4_sd_match:
 .Lv4sm_done:
         mov     edx, r12d
         pop     rdi
+        pop     r15
         pop     r14
         pop     r13
         pop     r12
         pop     rbp
+        pop     rbx
+        ret
+
+# sdi_build(): counting sort of the SD text entries by their first byte (stable, so the id order inside
+# every bucket is the same as in sd_textids).  Clobbers rax rcx rdx rsi rdi r8-r10.
+sdi_build:
+        push    rbx
+        lea     rdi, [rip+sdi_off]
+        mov     ecx, 257
+        xor     eax, eax
+        rep stosd
+        lea     r8, [rip+sd_textids]
+        lea     r9, [rip+sd_tab]
+        lea     r10, [rip+sd_text]
+        xor     ebx, ebx
+.Lsb_p1:
+        cmp     ebx, SD_TEXTN
+        jae     .Lsb_p1d
+        movzx   edx, word ptr [r8+rbx*2]
+        inc     ebx
+        lea     rdi, [r9+rdx*8]
+        movzx   ecx, word ptr [rdi+4]
+        test    ecx, ecx
+        jz      .Lsb_p1
+        mov     eax, [rdi]
+        movzx   eax, byte ptr [r10+rax]
+        lea     rsi, [rip+sdi_off]
+        inc     dword ptr [rsi+rax*4+4]
+        jmp     .Lsb_p1
+.Lsb_p1d:
+        lea     rsi, [rip+sdi_off]
+        mov     ecx, 1
+.Lsb_pf:
+        cmp     ecx, 257
+        jae     .Lsb_pfd
+        mov     eax, [rsi+rcx*4-4]
+        add     [rsi+rcx*4], eax
+        inc     ecx
+        jmp     .Lsb_pf
+.Lsb_pfd:
+        lea     rdi, [rip+sdi_cur]
+        mov     ecx, 256
+        rep movsd                           # cursors start at each bucket's first slot
+        xor     ebx, ebx
+.Lsb_p2:
+        cmp     ebx, SD_TEXTN
+        jae     .Lsb_p2d
+        movzx   edx, word ptr [r8+rbx*2]
+        inc     ebx
+        lea     rdi, [r9+rdx*8]
+        movzx   ecx, word ptr [rdi+4]
+        test    ecx, ecx
+        jz      .Lsb_p2
+        mov     eax, [rdi]
+        movzx   eax, byte ptr [r10+rax]
+        lea     rsi, [rip+sdi_cur]
+        mov     ecx, [rsi+rax*4]
+        inc     dword ptr [rsi+rax*4]
+        lea     rdi, [rip+sdi_ids]
+        mov     [rdi+rcx*2], dx
+        jmp     .Lsb_p2
+.Lsb_p2d:
+        mov     qword ptr [rip+sdi_ready], 1
         pop     rbx
         ret
 

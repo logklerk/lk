@@ -6,7 +6,7 @@
 #    Rows identical down to the second (tag, context, activity) are collapsed; -n keeps them.
 #    One output file per input file, same base name, new extension, in DIR (or next to the input).
 # =====================================================================
-        LK_MODULE lkconvert, "0.1.0", cmd_lkconvert
+        LK_MODULE lkconvert, "0.1.1", cmd_lkconvert
         .section .rodata
 s_lkconvert:    .asciz "lkconvert"
 lkv_names:      .quad lkv_n_logk, lkv_n_csv, lkv_n_md, lkv_n_lkcrypt, lkv_n_all, lkv_n_tsv, 0
@@ -486,6 +486,7 @@ lkv_one:
         mov     edx, FMT_TSV
 .Lvo_f1:
         mov     [rip+lkc_fmt], rdx
+        mov     qword ptr [rip+lkc_desc], 0         # files are always written oldest first
         xor     eax, eax
         cmp     qword ptr [rip+mrg_nodedupe], 0
         sete    al

@@ -53,6 +53,11 @@ s_reserved:     .asciz "lk"
                 .asciz "lkso"
                 .asciz "lkset"
                 .asciz "lkloader"
+                .asciz "lkconvert"
+                .asciz "lkmerge"
+                .asciz "lke"
+                .asciz "lkcrypt"
+                .asciz "lkstat"
                 .asciz "clear"
                 .asciz "cd"
                 .asciz "exit"
@@ -71,6 +76,7 @@ kw_tab:
         .long s_lkmerge,  14
         .long s_lke,      15
         .long s_lkcrypt,  16
+        .long s_lkstat,   17
         .long 0
 
 s_off_false:    .asciz "false"

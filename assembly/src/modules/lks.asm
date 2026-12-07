@@ -16,7 +16,7 @@
 s_newest:       .asciz "newest"
 s_oldest:       .asciz "oldest"
 m_lks_usage:
-        .ascii "[!] lks <newest|oldest> [hh|YYYY[MM[DD[hh[mm[ss]]]]]] [filter ...] [-csv|-tsv|-md]   (lksn = newest, lkso = oldest)\n"
+        .ascii "[!] lks [newest|oldest|desc|asc] [hh|YYYY[MM[DD[hh[mm[ss]]]]]] [filter ...] [-csv|-tsv|-md]   (default newest first; lksn = newest, lkso = oldest)\n"
         .ascii "    filter: unquoted words = one phrase; \"a\" \"b\" = all must match (max 16)\n"
         .equ m_lks_usage_len, . - m_lks_usage
 m_lks_many:
@@ -574,8 +574,22 @@ cmd_lks:
         mov     r13d, 2
         test    eax, eax
         jnz     .Lqc_dwok
+        mov     rdi, r12
+        lea     rsi, [rip+s_desc]
+        call    streq
+        mov     r13d, 1
+        test    eax, eax
+        jnz     .Lqc_dwok
+        mov     rdi, r12
+        lea     rsi, [rip+s_asc]
+        call    streq
+        mov     r13d, 2
+        test    eax, eax
+        jnz     .Lqc_dwok
         mov     [r14], r15b
-        jmp     .Lqc_usage
+        mov     r13d, 1                     # no direction word: newest first (descending)
+        mov     rbx, r12                    # the word is a period or a filter
+        jmp     .Lqc_dirset
 .Lqc_dwok:
         mov     [r14], r15b
         mov     rdi, rbx

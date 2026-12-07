@@ -102,6 +102,7 @@ hist_cnt:   .skip 8        # line editor: total lines ever stored
         BSS le_tio0,    64          # saved (cooked) termios
         BSS le_tio1,    64          # raw termios
         BSS le_tmp,     16
+        BSS pstamp,     16          # time shown in the prompt
         BSS le_ws,      8           # struct winsize
         BSS mode_key,   64
         BSS cmdctx,     64

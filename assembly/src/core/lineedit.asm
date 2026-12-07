@@ -543,10 +543,10 @@ le_getw:                                    # [le_w] = terminal columns (80 if u
 le_promptw:                                 # rax = display width of the prompt
         cmp     byte ptr [rip+mode_key], 0
         jne     .Lpw_m
-        mov     eax, 4                      # "lk> "
+        mov     eax, 20                     # "lk " + 14-digit stamp + " > "
         ret
 .Lpw_m:
-        mov     eax, 10                     # "lk [[" + "]] > "
+        mov     eax, 25                     # "lk [[" + key + "]] " + 14-digit stamp + " > "
         lea     rsi, [rip+mode_key]
 .Lpw_l:
         movzx   ecx, byte ptr [rsi]

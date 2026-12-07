@@ -7,7 +7,7 @@
 #  -d overrides the target.  -f replaces an existing target that is not one of the inputs.
 #  -n keeps duplicate rows; -r deletes the merged input files afterwards (explicit files / -a only).
 # =====================================================================
-        LK_MODULE lkmerge, "0.1.0", cmd_lkmerge
+        LK_MODULE lkmerge, "0.1.1", cmd_lkmerge
         .section .rodata
 s_lkmerge:      .asciz "lkmerge"
 lkm_usage:      .ascii "[!] lkmerge <file|dir>... [-d TARGET.logk] [-f] [-n] [-r]\n"

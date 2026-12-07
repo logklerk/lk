@@ -48,7 +48,7 @@ s_7spaces:      .ascii "       "
 s_charset_6bit: .ascii " etaoinshrdlcumwfgypbvkjxqzETAOINSHRDLCUMWFGYPBVKJXQZ012345678"
 
 m_lkc_usage:
-        .ascii "[!] lkc [all|YYYY[MM[DD[hh[mm[ss]]]]]|<from>-<to>|<file>] [asc|desc] [-csv|-tsv|-md]\n"
+        .ascii "[!] lkc [all|YYYY[MM[DD[hh[mm[ss]]]]]|<from>-<to>|<file>] [asc|desc] [-csv|-tsv|-md]   (default: desc, newest first)\n"
         .equ m_lkc_usage_len, . - m_lkc_usage
 m_nodir:
         .ascii "[!] lkc: folder log tidak bisa dibaca\n"
@@ -2734,7 +2734,7 @@ cmd_lkc:
         push    r15
         mov     rbx, rdi
         mov     qword ptr [rip+lkc_have], 0
-        mov     qword ptr [rip+lkc_desc], 0
+        mov     qword ptr [rip+lkc_desc], 1         # v0.3.2: newest first by default (asc = oldest first)
         mov     qword ptr [rip+lkc_total], 0
         mov     qword ptr [rip+lkc_all], 0
         mov     qword ptr [rip+lkc_path], 0

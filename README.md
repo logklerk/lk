@@ -1,4 +1,4 @@
-# LogKlerk [LK]
+# LogKlerk (LK)
 
 > *"Just Open Terminal, LK, Type, Enter, Forget"*
 
@@ -21,10 +21,10 @@ LogKlerk comes in three flavors:
 
 | | **Assembly version** (main) | **Rust version** (alternative) | **Shell version** (legacy) |
 |---|---|---|---|
-| Status | `latest` · `v0.3.1` · LOGK v4 binary format · `.lkcrypt` encryption | `stable` · `v0.0.4` | `legacy` · `v0.0.6` |
+| Status | `latest` · `v0.3.2` · LOGK v4 binary format · `.lkcrypt` encryption | `stable` · `v0.0.4` | `legacy` · `v0.0.6` |
 | Form | Standalone x86-64 Linux binary, GNU `as`, no `libc`, pure syscalls | Single binary, `std` only, no crates; `cargo install logklerk` | POSIX `sh` functions, sourced into your shell |
-| Best for | Ultra-small logs, zero dependencies, fast compact binary logging, merge/convert/edit/encrypt without extra tools | Cross-platform (Linux/macOS/BSD), plain Markdown vault, analytics | Minimal systems, strict POSIX shells, zero compilation |
-| Jump to | [Assembly version](#️-assembly-version-main--v031) | [Rust version](#-rust-version-alternative--stable) | [Shell version](#-shell-version-legacy) |
+| Best for | Ultra-small logs, zero dependencies, fast compact binary logging, merge/convert/edit/encrypt/analyze without extra tools | Cross-platform (Linux/macOS/BSD), plain Markdown vault, analytics | Minimal systems, strict POSIX shells, zero compilation |
+| Jump to | [Assembly version](#️-assembly-version-main--v032) | [Rust version](#-rust-version-alternative--stable) | [Shell version](#-shell-version-legacy) |
 
 ---
 
@@ -36,24 +36,32 @@ LogKlerk comes in three flavors:
 - **Dynamic taxonomy**: create your own quick-logging tags (`gg`, `diary`, `todo`, `ideas`, ...) on the fly.
 - **Compact binary or plain text**: one log file per session (or per hour/day/month/year, your choice) in Assembly, as compact `.logk` binary by default, with RFC 4180 CSV and Markdown as options; or plain Markdown (`YYYY/YYYY-MM/YYYY-MM-DD.md`) in Rust and Shell.
 - **Search & analytics**: fast filtering across sessions with `lks` in Assembly, plus ranking, stats, charts, word frequency, lexical diversity and snapshots in Rust.
-- **Merge, convert, edit, encrypt** *(Assembly)*: `lkmerge`, `lkconvert`, `lke` and `lkcrypt` work on your logs without leaving the binary. Since v0.3.1, `lke` edits **any** log file, and identical rows are collapsed automatically.
+- **Merge, convert, edit, encrypt, analyze** *(Assembly)*: `lkmerge`, `lkconvert`, `lke`, `lkcrypt` and `lkstat` work on your logs without leaving the binary. `lke` edits **any** log file, identical rows are collapsed automatically, and `lkstat` gives you lifetime / yearly / monthly / daily analytics.
 - **Concurrency safe**: simultaneous terminals don't corrupt your logs (`O_EXCL`, `O_NOFOLLOW`, `flock`, single-`write()` rows).
 
 ---
 
-# ⚙️ Assembly Version (Main · v0.3.1)
+# ⚙️ Assembly Version (Main · v0.3.2)
 
 The flagship **x86-64 Linux** implementation written in GNU Assembler (`as`, Intel syntax) with **no `libc`** and pure Linux system calls (`clock_gettime`, `open`, `read`, `write`, `mmap`, `getrandom`, `getdents64`, `rename`, `fsync`, `mkdir`, `ioctl`, `flock`, `fork`, `execve`, `wait4`, `pipe2`, `exit`, ...).
 
-**v0.3.1** is a fix-and-polish release on top of v0.3.0 (LOGK v4, Standard Dictionary rev 1, `SYNC` frames, anti-bomb reader, Readline-style line editor, `lkloader`, plus `lkc <file>`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt` and `LK_CREATION_STYLE`). There are **no format changes**. What is new:
+**v0.3.2** adds a new analytics module, a calmer terminal UI and a much faster v4 writer on top of v0.3.1. There are **no format changes**. What is new:
+
+- **`lkstat`**: lifetime / yearly / monthly / daily analytics (words, manual vs auto, growth bars, top contexts and tags, busiest day, peak hour, persona). See [Analytics with `lkstat`](#analytics-with-lkstat).
+- **Newest first by default**: `lkc` now lists newest first (`asc` for the old order) and `lks` searches newest first even without `newest` / `oldest`.
+- **Prompt shows the time**: `lk [[com]] 20261205130709 >`. The `TIME:` part of the banner is gone (the banner keeps `| Source: ...`).
+- **Separator line** between the history above and the line you are typing.
+- **Faster `lkmerge` / `lkconvert ... logk` / `lke`**: about 10x faster writing, and de-duplication is now linear time (220,000 rows: 8.5 s to 0.9 s).
+
+**v0.3.1** (previous release) is a fix-and-polish release on top of v0.3.0 (LOGK v4, Standard Dictionary rev 1, `SYNC` frames, anti-bomb reader, Readline-style line editor, `lkloader`, plus `lkc <file>`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt` and `LK_CREATION_STYLE`). It brought:
 
 - **`lke <file>`**: edit **any** log file, e.g. `lke /srv/logk/LOGK-v4.3/unified.logk`, not just `lk.conf` and `taxonomy.conf`. See [Editing with `lke`](#editing-with-lke).
 - **Line editor repaints wrapped lines correctly**: input longer than the terminal width no longer multiplies itself.
-- **Green context column** (was purple), and `lkc` / `lks` `-tsv` and `-md` output now use the same four column colours as `-csv`.
+- **Green context column** (was purple), and `lkc` / `lks` `-tsv` and `-md` output use the same four column colours as `-csv`.
 - **Exact duplicates are dropped** by `lkmerge` and `lkconvert` (and before `lkcrypt` conversions): same second, tag, context and activity, inside one file or across files. `-n` keeps them.
 - **`⟨undef:…⟩` rows fixed**: the v4 writer no longer carries dictionary state from one file into the next.
 
-See `CHANGES-0.3.1.md` for the full release notes.
+See `CHANGES-0.3.2.md` and `CHANGES-0.3.1.md` for the full release notes.
 
 ## Features
 
@@ -63,6 +71,7 @@ See `CHANGES-0.3.1.md` for the full release notes.
 - **Read any single file**: `lkc /path/to/file.logk` (also `.csv`, `.md`, `.bin`, `.lkcrypt`).
 - **Convert**: `lkconvert logk csv /srv/logk/20261203192734.logk -d /srv/export`. See [Converting with `lkconvert`](#converting-with-lkconvert).
 - **Merge**: `lkmerge /srv/logk/merge/`, `lkmerge -t logk`, `lkmerge -a logk`. See [Merging with `lkmerge`](#merging-with-lkmerge).
+- **Analytics**: `lkstat`, `lkstat 2026`, `lkstat 202611`, `lkstat 20261111`. See [Analytics with `lkstat`](#analytics-with-lkstat).
 - **Edit any log or config in place**: `lke conf`, `lke taxonomy`, or `lke <file>` for `.logk`, `.csv`, `.md`, `.tsv`. See [Editing with `lke`](#editing-with-lke).
 - **No duplicate rows**: rows identical down to the second (same tag, context and activity) are collapsed by `lkmerge`, `lkconvert` and `lke`.
 - **Encrypted logs**: `.lkcrypt` files, readable transparently by `lkc`, `lks`, `lkmerge` and `lkconvert`. See [Encryption with `lkcrypt`](#encryption-with-lkcrypt).
@@ -70,7 +79,7 @@ See `CHANGES-0.3.1.md` for the full release notes.
 - **Three session formats**: `LK_DEFAULT_EXTENSION` is `logk` (default), `csv` or `md`. Any other value falls back to `logk`.
 - **Old logs stay readable**: `lkc` / `lks` read `.logk` (v1, v2, v3 and v4), `.bin`, `.csv`, `.md` and `.lkcrypt` files side-by-side in `LK_DIR`, and can print any of them as CSV, TSV or Markdown (`-csv`, `-tsv`, `-md`).
 - **Zero dependencies**: no `libc`, no runtime, fixed `.bss` buffers with explicit bounds checks, and no recursion or stack arrays.
-- **Modular source & `lkloader` manager**: `lkloader` is the core module manager that lists, refreshes and toggles compiled-in modules (`lkc`, `lks`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt`) at runtime via `lk.conf`.
+- **Modular source & `lkloader` manager**: `lkloader` is the core module manager that lists, refreshes and toggles compiled-in modules (`lkc`, `lks`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt`, `lkstat`) at runtime via `lk.conf`.
 - **Distraction-free terminal**: configurable auto-clearing (`LK_AUTOCLEAR`), keeping the banner visible (`LK_KEEP_BANNER`), scrollback clearing (`LK_CLEAR_SCROLLBACK`), dimmed history (`LK_DIM_HISTORY`), and a built-in `clear` command.
 - **`lkc` line numbers**: printed by default, controlled by `LK_LKC_LINENUM`.
 - **`lks` search**: search every log file, or just one period, for rows that contain all of your filters (`lksn git add`, `lkso 2026 vi /opt`, `lksn "vi" ".md"`).
@@ -140,7 +149,8 @@ lk/assembly/
     │   └── format.inc strings.inc state.inc macros.inc
     ├── assets/
     │   └── banner.txt      # startup banner, embedded at build time
-    ├── CHANGES-0.3.1.md    # release notes of this version
+    ├── CHANGES-0.3.1.md    # release notes of v0.3.1
+    ├── CHANGES-0.3.2.md    # release notes of this version
     └── modules/
         ├── lkloader.asm    # module manager (core: cannot be disabled)
         ├── lkc.asm         # lkc log reader (all supported formats)
@@ -148,7 +158,8 @@ lk/assembly/
         ├── lkconvert.asm   # lkconvert (needs lkc.asm)
         ├── lkmerge.asm     # lkmerge   (needs lkc.asm)
         ├── lke.asm         # lke editor: config files and any log file
-        └── lkcrypt.asm     # lkcrypt command
+        ├── lkcrypt.asm     # lkcrypt command
+        └── lkstat.asm      # lkstat analytics (needs lkc.asm)                                        (v0.3.2)
 ```
 
 > `banner.txt` must exist, but it may be empty. Rebuild after editing it.
@@ -166,7 +177,7 @@ install -m 755 lk ~/.local/bin/lk
 **4. Check your build**
 
 ```bash
-lk --version             # should report v0.3.1
+lk --version             # should report v0.3.2
 lk lkcrypt selftest      # RFC 8439 / RFC 7693 / Argon2id known-answer tests + container round trip
 sh tools/run_tests.sh    # full suite (needs python3 with numpy, scipy and cryptography for the crypto/entropy tests)
 ```
@@ -270,7 +281,9 @@ Both files are read together, so keys from `lk.conf` and `taxonomy.conf` are all
 In interactive mode on a terminal, LogKlerk prints `banner.txt` (embedded into the binary at build time) and info lines such as:
 
 ```text
-| LogKlerk (LK) Assembly Binary (.logk) v0.3.1 |
+| LogKlerk (LK) Assembly Binary (.logk) v0.3.2 |
+| 'Just Open Terminal, Type, Enter, Forget' |
+| Source: /home/you/.config/logklerk/lk.conf |
 ```
 
 Run `lk --version` to check the version, active modules, and the embedded Standard Dictionary revision and H64 hash (`rev 1: 1fbe6679e9ea3db8`). Turn the startup banner off with `LK_BANNER="false"` in `[settings]`. It is never printed for one-shot (`lk <text>`) or piped use.
@@ -281,8 +294,9 @@ Run `lk --version` to check the version, active modules, and the embedded Standa
 lk --version                      # Version, active modules, and SD rev + H64 hash
 lk                                # Interactive mode (exit, quit, or Ctrl-D to quit)
 lk <key> <text...>                # Log with context from [taxonomy]
-lk lkc [all|filter|<file>] [asc|desc] [-csv|-tsv|-md]   # Read logs (default: today, local time)
-lk lks <newest|oldest> [period] [filter...] [-csv|-tsv|-md]   # Search logs (short: lk lksn / lk lkso)
+lk lkc [all|filter|<file>] [asc|desc] [-csv|-tsv|-md]   # Read logs (default: today, newest first)
+lk lks [newest|oldest|desc|asc] [period] [filter...] [-csv|-tsv|-md]   # Search logs (default newest first; short: lk lksn / lk lkso)
+lk lkstat [YYYY|YYYYMM|YYYYMMDD]  # Analytics of every log (no argument = lifetime)
 lk lkconvert <from> <to> <file|dir>... [-d DIR] [-n]     # Convert logs between formats
 lk lkmerge <file|dir>... [-d OUT.logk]                   # Merge files into one .logk
 lk lkmerge -h|-t|-m|-y|-a [logk|csv|md|all]              # Merge by period
@@ -295,20 +309,31 @@ lk <command...>                   # Run a Linux command and log it as "bash"
 
 ### Interactive Mode
 
+The prompt shows the time it was drawn, `lk 20261205130709 >` (or `lk [[gg]] 20261205130709 >` inside a taxonomy mode), so you can see when you wrote a line without looking at the banner. A dim rule is drawn above it, separating the history above from the line you are typing now:
+
+```text
+20261205125057,lk,"commands","lkmerge -a"
+[>] 20261205130709,lk,"commands","lkc"
+-------------------------------------------
+lk [[com]] 20261205130709 >
+```
+
+The rule is never wider than the terminal, and a bare Enter only draws a new prompt line (no extra rule).
+
 | You type | What happens | Logged as |
 | --- | --- | --- |
 | Plain text (`buy milk tomorrow`) | Logged only, nothing runs | `none,"","buy milk tomorrow"` |
 | A command or alias (`ls -la`, `hello`) | Runs in `bash` **and** is logged | `bash,"ls","ls -la"` |
 | `cd ~/proj` | Built-in `cd`, changes the working directory | `bash,"cd","cd ~/proj"` |
 | `clear` | Clears the screen (+ banner if `LK_KEEP_BANNER="true"`) | `lk,"commands","clear"` |
-| `gg` (a taxonomy key alone) | Enters that context; the prompt becomes `lk [[Googling]] >` | `lk,"lktags","gg"` |
+| `gg` (a taxonomy key alone) | Enters that context; the prompt becomes `lk [[gg]] 20261205130709 >` | `lk,"lktags","gg"` |
 | `gg what is linux` | Logs one line under that key, without switching mode | `gg,"Googling","what is linux"` |
 | Text or a command while in a taxonomy mode (`ls`, `vi`, `git status`, ...) | A real command runs **and** is logged under the active key; other text is only logged | `gg,"Googling","..."` |
 | `lk` while in a taxonomy mode | Leaves the mode | `lk,"lktags","lk"` |
-| `lkc ...`, `lks ...`, `lkconvert ...`, `lkmerge ...`, `lke ...`, `lkcrypt ...`, `lkset taxonomy ...`, `lkloader ...` | Runs the built-in command | `lk,"commands","lkc ..."` |
+| `lkc ...`, `lks ...`, `lkconvert ...`, `lkmerge ...`, `lke ...`, `lkcrypt ...`, `lkstat ...`, `lkset taxonomy ...`, `lkloader ...` | Runs the built-in command | `lk,"commands","lkc ..."` |
 | `exit` / `quit` / Ctrl-D | Leaves interactive mode | `lk,"commands","exit"` |
 
-Reserved words that cannot be used as taxonomy keys: `lk`, `lkc`, `lks`, `lksn`, `lkso`, `lkset`, `lkloader`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt`, `clear`, `cd`, `exit`, `quit`.
+Reserved words that cannot be used as taxonomy keys: `lk`, `lkc`, `lks`, `lksn`, `lkso`, `lkset`, `lkloader`, `lkconvert`, `lkmerge`, `lke`, `lkcrypt`, `lkstat`, `clear`, `cd`, `exit`, `quit`.
 
 > **Heads up:** in a taxonomy mode a line is run whenever its first word is a command. A note such as `cat videos are funny` would execute `cat`. Start the line with a word that is not a command, or leave the mode with `lk`.
 
@@ -340,6 +365,7 @@ Notes:
 - History holds the last 64 lines of the **current session**; blank lines and immediate repeats are not stored.
 - Raw terminal mode is active only while you type; it is restored before any command runs, so child programs behave normally.
 - Because the terminal's signal handling is off while typing, `Ctrl+C` cancels the input instead of killing `lk`, and `Ctrl+Z` is ignored. Use `exit`, `quit` or `Ctrl+D` to leave.
+- **Prompt (v0.3.2):** the time stamp in the prompt is taken once per prompt, so repaints while you type do not change it. The prompt width (`lk ` + 14 digits + ` > `, or `lk [[key]] ` + 14 digits + ` > `) is part of the wrap calculation.
 - **Wrapped lines (v0.3.1):** repainting is multi-row. The editor reads the terminal width, remembers which row the cursor is on, climbs back to the first row of the input, rewrites prompt + text, clears the rest of the screen and puts the cursor back. A line longer than the terminal width can be edited anywhere (insert, delete, history, `Ctrl+L`) without leaving stale copies, and resizing the window is picked up at the next repaint. Every Unicode code point counts as one column, so wide CJK / emoji glyphs may misalign.
 - If raw mode cannot be enabled, or input is piped, LogKlerk falls back to the plain line reader.
 
@@ -353,7 +379,7 @@ lkloader lkc true         # Enable lkc
 lkloader lkc check        # Print true / false
 ```
 
-`lkloader` itself is a core module and cannot be disabled. The `lkconvert`, `lkmerge`, `lke` and `lkcrypt` modules are toggled the same way (`LK_LOADER_LKMERGE="false"`, ...). `lkconvert` and `lkmerge` reuse the `lkc` reader code, so `lkc.asm` must be compiled in.
+`lkloader` itself is a core module and cannot be disabled. The `lkconvert`, `lkmerge`, `lke`, `lkcrypt` and `lkstat` modules are toggled the same way (`LK_LOADER_LKMERGE="false"`, ...). `lkconvert` and `lkmerge` reuse the `lkc` reader code, so `lkc.asm` must be compiled in.
 
 ### Reading with `lkc`
 
@@ -367,13 +393,13 @@ lkc 202611               # A month            (YYYYMM)
 lkc 20261128             # A day              (YYYYMMDD)
 lkc 2026112814           # An hour            (up to YYYYMMDDhhmmss)
 lkc 20261101-20261128    # An inclusive range (from-to)
-lkc 20261128 desc        # Newest file first (default: asc)
+lkc 20261128 asc         # Oldest first (default: desc, newest first)
 lkc all -tsv             # Output as TSV (-csv is the default, -md for a Markdown outline)
 lkc /srv/logk/test/20261203221349.logk   # one specific file
 lkc ~/old/notes.md -tsv                  # any supported file, any output mode
 ```
 
-`all` cannot be combined with a date filter. Filters are prefix matches against the timestamp. An argument that contains a `/` or ends in `.logk`, `.csv`, `.md`, `.bin` or `.lkcrypt` is read as a file path instead of a period. For a `.lkcrypt` file the passphrase is asked on the terminal (or taken from `LK_KEY`).
+The default order is **newest first** (since v0.3.2); add `asc` for oldest first. `all` cannot be combined with a date filter. Filters are prefix matches against the timestamp. An argument that contains a `/` or ends in `.logk`, `.csv`, `.md`, `.bin` or `.lkcrypt` is read as a file path instead of a period. For a `.lkcrypt` file the passphrase is asked on the terminal (or taken from `LK_KEY`).
 
 On a terminal all three output modes (`-csv`, `-tsv`, `-md`) are coloured per column (date orange, tags yellow, context green, activity grey). Redirected or piped output is always plain.
 
@@ -382,10 +408,12 @@ On a terminal all three output modes (`-csv`, `-tsv`, `-md`) are coloured per co
 `lks` searches **all** log files (or only one period) for rows that contain every filter you give. A filter can match any column (date, tags, context or activity) and is case-insensitive.
 
 ```text
-lks newest|oldest [period] [filter ...] [-csv|-tsv|-md]
-lksn  = lks newest
-lkso  = lks oldest
+lks [newest|oldest|desc|asc] [period] [filter ...] [-csv|-tsv|-md]
+lksn  = lks newest   (desc)
+lkso  = lks oldest   (asc)
 ```
+
+Without a direction word `lks` searches newest first (`lks git add` = `lksn git add`).
 
 **Period** (optional, always the first argument after `newest`/`oldest`):
 
@@ -418,7 +446,7 @@ lksn "vi" ".md"              # rows that contain both "vi" and ".md"
 lks newest "git" "commit"    # long form of lksn
 ```
 
-**Output:** matching rows are printed from older to newer, so the **newest row is right above your input line**. A summary line comes first:
+**Output:** `newest` (the default) prints the newest match first; `oldest` prints the oldest match first. A summary line comes first:
 
 ```text
 [!] lks newest: last 3 of 12 matches
@@ -432,6 +460,49 @@ lks newest "git" "commit"    # long form of lksn
 - From the shell (`lk lksn ...`) the shell removes your quotes. Write `lk lksn '"vi"' '".md"'`, or run the search inside the `lk` prompt.
 - Unquoted filters are read as one phrase, so `lksn vi .md` searches for `vi .md`, not for the two words separately.
 - `.lkcrypt` files in `LK_DIR` are searched too; the passphrase is asked once per command.
+
+### Analytics with `lkstat`
+
+*(new in v0.3.2)*
+
+```text
+lkstat               # lifetime of every log in LK_DIR
+lkstat 2026          # one year (growth bars per month)
+lkstat 202611        # one month (growth bars per day, plus a consistency rate)
+lkstat 20261111      # one day
+```
+
+`lkstat` reads `.logk` (v1-v4), `.bin`, `.csv` and `.md` files in `LK_DIR` like `lkc` does. `.lkcrypt` files are skipped (it never asks for a passphrase): decrypt them first with `lkconvert lkcrypt logk`. Output on a terminal and in pipes is the same plain text.
+
+```text
+| LK (LogKlerk) --- Analytics Engine : Monthly Scope (2025-07) ---
+  [ 1. Universal Origin & Scale ]
+    System Genesis       : 2023-03-01 (First recorded entry)
+    Scope Contribution   : 673 raw words (2% of Global Vault)
+    Scope Active Days    : 31 / 1383 Global Active Days
+
+  [ Pure Cognitive Growth Matrix (Manual Word Volume) ]
+    [[2025-07-01]] # 3 words
+    [[2025-07-02]] ############################## 61 words
+    ...
+  [ 2. Lexical & Verbosity Analysis ]  ...  [ 3. Conceptual Dominance ]  ...
+  [ 4. Local Bests ]  ...  [ 5. Behavioral Metrics ]  ...
+    Monthly Consistency  : 31/31 days recorded in Monthly Scope (2025-07)
+    Consistency Rate     : [####################] 100%
+```
+
+Sections and how they are computed:
+
+| Section | Meaning |
+| --- | --- |
+| 1. Universal Origin & Scale | First recorded entry of the whole vault; the scope's words as a share of the whole vault; days with at least one row in the scope versus in the whole vault |
+| Growth matrix | Manual words per year (lifetime), per month (year scope) or per day (month scope). Bars are scaled to the biggest item (up to 30 `#`). Not shown for a single day |
+| 2. Lexical & Verbosity | A *word* is a whitespace-separated token of the activity text. **Manual Typed** = rows whose tag is not `lk` (what you typed or ran); **Auto-Generated** = rows tagged `lk` (LogKlerk's own command and mode rows). Manual words are split into *Pure Words* (letters only, UTF-8 letters count), *Alphanumeric* (letters and digits), *Piped Phrases* (contain `|`) and *Sym/Punctuation* (everything else, e.g. numbers and symbols). *Average Verbosity* = manual words per manual row |
+| 3. Conceptual Dominance | Top 3 **contexts** (context column, rows that are not `lk` / `bash`) and top 3 **taxonomies** (tag column: `gg`, `diary`, `bash`, `none`, `lk`, ...) with their number of mentions (rows). Up to 6,000 distinct values each are tracked |
+| 4. Local Bests | Day with the most manual words, average rows per active day, and the log file with the most rows in the scope |
+| 5. Behavioral Metrics | Peak hour (most rows) and the persona it implies: 22:00-04:59 *Nocturnal (Night Owl)*, 05-08 *Early Bird*, 09-11 *Morning Driver*, 12-17 *Daytime Operator*, 18-21 *Evening Grinder*. Month scope adds *Monthly Consistency* (days with rows / days in the month) and a 20-cell *Consistency Rate* bar |
+
+Rows dated outside 1970-2169 are ignored. A scope without rows prints `[!] lkstat: no entries in this scope`. Disable the module with `lkloader lkstat false`.
 
 ### Converting with `lkconvert`
 
@@ -504,6 +575,7 @@ How it behaves:
 - **Safe writes**: the merged file is written as `TARGET.tmp`, fsync'ed and renamed over the target. If anything fails, nothing changes. A target that a running session is writing (including this very session's file) is refused, so `lkmerge -t` with `daily` style will not clobber the file you are logging to; pick another with `-d`. The same applies to `lkmerge -a` when `LK_MERGE_NAME` equals the name of your live file, for example `unified` with `LK_CREATION_STYLE="unified"`: set a different `LK_MERGE_NAME`, or use `-d`.
 - **Re-running is safe**: the target may also be one of the inputs (`lkmerge -t` finds `YYYYMMDD.logk` in the folder and folds it in).
 - **Duplicates (v0.3.1):** a row is dropped when an earlier row has the same second, tag, context and activity (byte for byte), **whichever file it comes from, including the same file**. Merging again never grows the file, and a file that already contains duplicates is cleaned the next time it is merged. Rows that differ by one second, or by the last character of a long activity, are different rows. Previously, identical rows inside one file were all kept and same-second runs over 512 rows were not checked at all. `-n` turns de-duplication off.
+- **Speed (v0.3.2)**: the v4 writer no longer scans the whole Standard Dictionary for every byte, and de-duplication is a linear-time hash pass. 220,000 rows merge in under a second (about 10x faster than v0.3.1); the output file is byte-for-byte the same.
 - **Time is preserved**: rows are stored as civil time with zone offset 0, so `lkc` shows exactly the timestamps you saw originally.
 - **v4 limits**: rows dated before 2020-01-01, tag+context over 1024 bytes or activity over 4096 bytes cannot be stored in v4 and are counted as "skipped" in the summary. At most about 1,048,576 rows / 64 MiB of text can be merged in one run; beyond that nothing is written. Split big merges with `-y`, `-m`, `-t` or `-h`.
 - **Encrypted inputs**: `.lkcrypt` files found by scanning a *folder* are only read when you use the type word `lkcrypt` (so merged output never quietly becomes plaintext). Files you name explicitly are always read.
@@ -683,6 +755,14 @@ LOGK v4 is a high-density binary format designed for session logging and long-te
 A v3 `.logk` file starts with a 64-byte header (`LOGKLERK\x03\x00`), followed by append-only records (`tag_id u8`, `HHMMSS u24 LE`, `varint ctx_len`, `varint act_len`, and 6-bit packed text), `0xFE` date-sync records, and `0xFF` round-robin tag definitions.
 
 All `.logk` versions (v1, v2, v3, v4), `.bin`, `.csv`, `.md` and `.lkcrypt` remain readable by `lkc` and `lks` in the same `LK_DIR`.
+
+### Upgrading to v0.3.2
+
+- Rebuild using `sh tools/build.sh` (or `make`). **New file:** `src/modules/lkstat.asm`. Regenerate `src/modules.inc` with `scripts/genmods.sh` so the module is picked up. Changed files: `core/repl.asm`, `core/lineedit.asm`, `core/lkio.asm`, `core/logk4w.asm`, `core/state.inc`, `core/strings.inc`, `config/ui.inc`, `modules.inc`, `modules/lkc.asm`, `modules/lks.asm`, `modules/lkconvert.asm`, `modules/lkmerge.asm` (and `lkstat.asm`).
+- **Nothing to migrate.** Formats, `lk.conf` and `.lkcrypt` files are unchanged, and files written by v0.3.2 are byte-identical to what v0.3.1 would write.
+- **Order:** `lkc` now lists newest first. If a script relied on the old order, add `asc`. `lks` is unchanged for `lksn` / `lkso`; plain `lks <filter>` (no direction) now works and searches newest first.
+- **Prompt:** the prompt is now `lk 20261205130709 >` (a time stamp instead of `lk>`). Scripts that read the prompt from a pseudo-terminal should expect the new shape. The banner no longer prints `TIME:`.
+- `lkstat` is reserved: if you have a taxonomy key called `lkstat`, rename it.
 
 ### Upgrading to v0.3.1
 
